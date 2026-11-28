@@ -21,8 +21,9 @@ The modernizer finds and scores local businesses (discovery, composite score, co
 interface DiscoveryRunExport {
   version: 1
   runId: string            // e.g. "virginia-beach-va-2026-11-21"; makes a re-push idempotent
-  city: string
+  city: string             // display label; for a circle, the city the center falls in
   state: string
+  area: SearchArea         // what was searched; see "Next phase: map-based scans"
   ranAt: string            // ISO timestamp
   pitchThreshold: number   // 81 today; stored per run so old runs keep their meaning
   coverage: {
@@ -37,6 +38,14 @@ interface DiscoveryRunExport {
   }
   leads: Lead[]
 }
+
+// Discriminated union so new area kinds are added without a schema v2.
+// v1 ships 'city' and 'zips'; 'circle' and 'boundary' land with the map-based scan phase.
+type SearchArea =
+  | { kind: 'city'; city: string; state: string }
+  | { kind: 'zips'; zips: string[] }
+  | { kind: 'circle'; center: { latitude: number; longitude: number }; radiusMeters: number }
+  | { kind: 'boundary'; type: 'place' | 'zcta'; geoid: string; name: string }
 
 interface Lead {
   placeId: string          // stable Google id: the upsert key across runs
@@ -91,7 +100,27 @@ Stacks: `discovery: M1 -> M2 -> M3`, `handoff: M4 -> M5`, `solo: M6, M7`.
 
 **M7: Verify Places API pricing (research).** Update `docs/market-discovery.md` with the current Places API (New) Text Search price and free usage, with a source link, and an estimated cost for a ZIP-split Virginia Beach run. The current figures likely predate Google's March 2025 pricing change.
 
-## Open questions
+## Next phase: map-based scans
 
-1. ZIP list source: a hand-maintained config per city, or derived from a public ZIP dataset?
-2. Where `C0D3STER_URL` and `DISCOVERY_INGEST_TOKEN` live locally (`.env` at the repo root, matching the CLI's other keys?).
+Not part of M1-M7. Picking an area on c0d3ster's map and scanning it, instead of typing a city or ZIPs. The picker, the scan queue and the eventual worker live in c0d3ster (its PRD's M4, "scans from the website via a worker"); this repo does the searching.
+
+**Why tiling, not shapes.** Text Search (New) only takes a hard `locationRestriction` as a rectangle (a circle is only allowed as `locationBias`, which leaks), and a city, county or ZIP named in the text query leaks past its edge and stops at 60 results. Coverage comes from tiling: search rectangles, split any tile that hits the 60 cap into quadrants until nothing truncates or a minimum tile size is reached, dedupe by `place_id`, then drop leads outside the requested shape using their coordinates. The shape only says where you care about; the tiler makes coverage complete for any shape.
+
+**Area kinds.**
+- **Circle** (first): center plus radius, e.g. 10 miles around where you're staying. Matches in-person prospecting on a trip, and keeps cost bounded. Tile the circle's bounding box, skip tiles that don't touch the circle, and filter leads by distance from the center.
+- **Boundary** (later): a real city or ZIP outline from the Census Bureau's free cartographic boundary files (`place` for cities, `zcta` for ZIP areas), filtered by point-in-polygon. For covering a whole market. Costs more, since every tile is a request even when empty. Replaces the M1 text-query ZIP split, which leaks past ZIP edges.
+- **Counties: not planned.** No easier than a boundary, and Virginia's independent cities (Virginia Beach, Norfolk and about 36 more) belong to no county.
+
+**Milestones (tentative; listed in TASKS.md under Discovered).**
+- **N1: Adaptive tiler.** Search a rectangle with `locationRestriction`, split truncated tiles into quadrants down to a minimum size, dedupe across tiles. Takes any shape with an "intersects tile" and "contains point" check. Depends on M1 and M2. Acceptance: tests with mocked Places pages cover a split, a min-size stop and dedupe across tiles.
+- **N2: Circle area.** `--center <lat,lng> --radius <miles>`; writes `area: { kind: 'circle' }` in the export. Depends on N1.
+- **N3: Pull scan requests.** `pnpm pull-scans` (or `--scan-request <id>`) fetches queued requests from c0d3ster with the same token, runs each, pushes the run with the request id and reports status back. Must stay non-interactive and env-driven so c0d3ster's later worker can run the same command. Depends on N2, M4, and c0d3ster's scan request routes.
+- **N4: Cost estimate.** `--estimate` prints tiles x verticals x pages x the Places price (from M7) without searching. The map's pre-scan estimate uses or mirrors it. Depends on N1 and M7.
+- **N5: Boundary areas.** Load Census `place` and `zcta` shapes, point-in-polygon filter, `area: { kind: 'boundary' }`. Depends on N1.
+
+**c0d3ster's part** (to add to its PRD): an area picker on the leads map (circle first), vertical selection and the cost estimate; a `scan_requests` table (area, verticals, status queued/running/done/failed, resulting `runId`) with routes for N3; pending and finished scans shown on the map; later a worker that runs N3.
+
+## Decisions
+
+1. ZIPs for M1 are typed on the command line (`--zips 23451,23452`), no per-city config or dataset. Map-based scans (above) are the long-term replacement.
+2. `C0D3STER_URL` and `DISCOVERY_INGEST_TOKEN` live in the repo-root `.env`, next to the CLI's other keys. The token is a shared secret: the same random value is set in c0d3ster's env, and its ingest and known-leads routes reject requests without it.

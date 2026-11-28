@@ -43,3 +43,51 @@ Spec reference: docs/market-discovery.md defines the discovery pipeline, scoring
 - [ ] Three checks fail on main independent of any task: `@modernizer/extractor#test` and `@modernizer/generator-config#test` exit 1 because `vitest run` finds no test files (add `passWithNoTests` or a first test), and `@modernizer/generator-lovable#lint` fails because the package has no ESLint flat config. Found running the full suite for `#5`/`#6`.
 - [ ] `apps/discovery-cli` (`pnpm score <url>`) still computes static score only, with staleness stubbed at 0 and no PSI, and its output text still describes the old 50/50 formula, while README's "Candidate Scoring" section says it computes the full four-part final score. Could reuse `scoreCandidate` from `scripts/discover-candidates.ts`. Found while implementing `#5`.
 - [ ] Discovery scoring reuses the crawler's `staticFetch`, which returns null for pages under 200 chars of visible text, so splash pages and JS-only shells are reported unreachable instead of scored, and an https failure for a non-SSL reason (5xx, thin page) gets flagged `no_ssl` when http works. Splash-page sites are likely good prospects. Found while implementing `#5` (see `docs/stack-notes/discovery.md`).
+- [ ] Lead map M1: ZIP or neighborhood split. A city config with ZIPs (or neighborhoods) runs one query per vertical per area, dedupes by `place_id`, and stops paging when a page is empty. Acceptance: tests with mocked Places pages cover the split, dedupe across areas, and an empty page. Source: lead-map PRD.
+  - Proposed stack: discovery (1)
+  - Decided: no per-city config or ZIP dataset for now. ZIPs are typed on the command line (e.g. `--zips 23451,23452`) and each one is searched as its own area. Long term, the goal is scanning an area picked on a map; that's out of scope here.
+  - PRD: docs/prd/lead-map.md M1
+- [ ] Lead map M2: Run coverage report. Each query records whether it hit the 60-result cap; the run prints the funnel counts (found, deduped, filtered, skipped known, scored, unreachable, pitch) and truncated queries and writes `run-summary.json`. Acceptance: tests with mocked Places pages, including a truncated query. Source: lead-map PRD.
+  - Proposed stack: discovery (2)
+  - Depends on: M1
+  - PRD: docs/prd/lead-map.md M2
+- [ ] Lead map M3: Skip known leads, local. `--skip-seen <dir...>` drops `place_id`s found in earlier runs' output before scoring, and reports the skipped count. Acceptance: tests with fixture run directories. Source: lead-map PRD.
+  - Proposed stack: discovery (3)
+  - Depends on: M2
+  - PRD: docs/prd/lead-map.md M3
+- [ ] Lead map M4: `DiscoveryRunExport` schema and `push-run`. Zod schema v1 in `@modernizer/schema` per the PRD's "Export payload"; `pnpm push-run <dir>` builds it from a run's output and POSTs it to `<C0D3STER_URL>/api/discovery/runs` with `Authorization: Bearer <DISCOVERY_INGEST_TOKEN>`; `--dry-run` writes `leads.json` instead. Acceptance: schema tests, and `push-run` tests with a mocked fetch for success, 401 and 400. Source: lead-map PRD.
+  - Proposed stack: handoff (1)
+  - Decided: `C0D3STER_URL` and `DISCOVERY_INGEST_TOKEN` live in the repo-root `.env`, next to the CLI's other keys.
+  - Decided: the payload carries `area: SearchArea`, a discriminated union (`city`, `zips`, `circle`, `boundary` with `type: 'place' | 'zcta'`) per the PRD, so map-based scans don't need a schema v2. v1 only produces `city` and `zips`, but the schema defines all four.
+  - PRD: docs/prd/lead-map.md M4
+- [ ] Lead map M5: Skip known leads via c0d3ster. With `C0D3STER_URL` and the token set, known leads come from `POST /api/discovery/known` (batched by 500) and the skip rule applies (`--rescore-after`, default 90 days, and `--rescore`); falls back to `--skip-seen` when unset or unreachable. Acceptance: tests with a mocked fetch. Source: lead-map PRD.
+  - Proposed stack: handoff (2)
+  - Depends on: M3, M4, c0d3ster 3a (known-leads route)
+  - PRD: docs/prd/lead-map.md M5
+- [ ] Lead map M6: CI. A GitHub Actions workflow runs `pnpm check-types`, `pnpm lint` and `pnpm test` on pull requests and pushes to main. The repo has no CI today. Acceptance: the workflow passes on main. Source: lead-map PRD.
+  - Proposed stack: solo
+  - Depends on: the "Three checks fail on main" Discovered item above (follow-up: CI can't pass until those are fixed)
+  - PRD: docs/prd/lead-map.md M6
+- [ ] Lead map M7: Verify Places API pricing (research). Update `docs/market-discovery.md` with the current Places API (New) Text Search price and free usage, with a source link, and an estimated cost for a ZIP-split Virginia Beach run. Current figures likely predate Google's March 2025 pricing change. Source: lead-map PRD.
+  - Proposed stack: solo
+  - PRD: docs/prd/lead-map.md M7
+- [ ] Tentative, next phase: Lead map N1: Adaptive tiler. Search a rectangle with Places `locationRestriction`, split any tile that hits the 60-result cap into quadrants down to a minimum size, dedupe by `place_id` across tiles. Takes any shape via "intersects tile" and "contains point" checks. Acceptance: tests with mocked Places pages cover a split, a min-size stop and dedupe across tiles. Source: lead-map PRD, "Next phase: map-based scans".
+  - Proposed stack: map-scan (1)
+  - Depends on: M1, M2
+  - PRD: docs/prd/lead-map.md N1
+- [ ] Tentative, next phase: Lead map N2: Circle area. `--center <lat,lng> --radius <miles>`: tile the circle's bounding box, skip tiles that don't touch the circle, drop leads farther than the radius from the center, and write `area: { kind: 'circle' }` in the export. Source: lead-map PRD.
+  - Proposed stack: map-scan (2)
+  - Depends on: N1, M4
+  - PRD: docs/prd/lead-map.md N2
+- [ ] Tentative, next phase: Lead map N3: Pull scan requests. `pnpm pull-scans` (or `--scan-request <id>`) fetches queued scan requests from c0d3ster with `DISCOVERY_INGEST_TOKEN`, runs each, pushes the run with the request id and reports status back. Must stay non-interactive and env-driven so c0d3ster's later worker can run the same command. Source: lead-map PRD.
+  - Proposed stack: map-scan (3)
+  - Depends on: N2, M4, c0d3ster scan request routes (not yet in its PRD)
+  - PRD: docs/prd/lead-map.md N3
+- [ ] Tentative, next phase: Lead map N4: Cost estimate. `--estimate` prints tiles x verticals x pages x the Places price without searching; c0d3ster's pre-scan estimate uses or mirrors it. Source: lead-map PRD.
+  - Proposed stack: map-scan (after N1, parallel to N2)
+  - Depends on: N1, M7
+  - PRD: docs/prd/lead-map.md N4
+- [ ] Tentative, next phase: Lead map N5: Boundary areas. Load Census cartographic boundary shapes (`place` for cities, `zcta` for ZIP areas), filter leads by point-in-polygon, write `area: { kind: 'boundary' }`. Replaces M1's text-query ZIP split, which leaks past ZIP edges. No counties. Source: lead-map PRD.
+  - Proposed stack: map-scan (after N1)
+  - Depends on: N1, M4
+  - PRD: docs/prd/lead-map.md N5
