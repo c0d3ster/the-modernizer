@@ -10,6 +10,7 @@ import {
   buildRunSummary,
   candidatesToCsv,
   formatRunFunnel,
+  inspectionsToJson,
   writeRunSummary,
   fetchHomepage,
   rankCandidates,
@@ -575,8 +576,38 @@ describe('scoreCandidate', () => {
     expect(scored?.stalenessSource).toBe('none')
   })
 
+  it('fills platform from the static homepage HTML when there is no visual score (--no-visual)', async () => {
+    const wordpress = MODERN_HTML.replace('</head>', '<link rel="stylesheet" href="/wp-content/themes/astra/style.css"></head>')
+    const scored = await scoreCandidate(baseCandidate, {
+      fetchPage: async (url) => fetchResult(url, wordpress),
+      fetchSnapshots: async () => [],
+      fetchPsi: async () => null,
+      now,
+    })
+
+    expect(scored?.platform).toEqual(['WordPress'])
+    expect(scored?.detectedFeatures).toEqual([])
+    const [, row] = scored ? candidatesToCsv([scored]).split('\n') : []
+    expect(row?.endsWith(',WordPress,')).toBe(true)
+  })
+
+  it('keeps the inspection platform and features when the visual score failed', async () => {
+    const detectedFeatures = [{ feature: 'online_booking' as const, label: 'Online Booking', detail: 'Booking (Calendly)' }]
+    const scored = await scoreCandidate(baseCandidate, {
+      fetchPage: async (url) => fetchResult(url, MODERN_HTML),
+      fetchSnapshots: async () => [],
+      fetchPsi: async () => null,
+      scoreVisual: async () => ({ points: null, costUsd: 0, platform: ['Squarespace'], detectedFeatures }),
+      now,
+    })
+
+    expect(scored?.missing).toContain('visual')
+    expect(scored?.platform).toEqual(['Squarespace'])
+    expect(scored?.detectedFeatures).toEqual(detectedFeatures)
+  })
+
   it('combines visual at half with static v2 and the PSI signals at a tenth each', async () => {
-    const scoreVisual = vi.fn(async () => ({ points: 50, costUsd: 0.03 }))
+    const scoreVisual = vi.fn(async () => ({ points: 50, costUsd: 0.03, platform: [], detectedFeatures: [] }))
     const scored = await scoreCandidate(baseCandidate, {
       fetchPage: async (url) => fetchResult(url, MODERN_HTML),
       fetchSnapshots: async () => [],
@@ -642,6 +673,8 @@ const scoredFixture = (overrides: Partial<ScoredCandidate> = {}): ScoredCandidat
   lastChanged: null,
   stalenessSource: 'none',
   psi: null,
+  platform: [],
+  detectedFeatures: [],
   ...overrides,
 })
 
@@ -697,7 +730,7 @@ describe('candidatesToCsv', () => {
         'old_jquery,old_wp_theme,no_og_tags,table_layout,ie_compatible,static_score,' +
         'psi_score,psi_performance,psi_seo,psi_accessibility,notes,vertical,' +
         'visual_points,static_v2_score,copyright_years_behind,no_srcset,inline_styles,' +
-        'psi_best_practices,psi_code,pitch,latitude,longitude'
+        'psi_best_practices,psi_code,pitch,latitude,longitude,platform,detected_features'
     )
   })
 
@@ -708,8 +741,24 @@ describe('candidatesToCsv', () => {
         'https://goodplumbing.example.com,50,false,true,,false,false,true,false,false,50,' +
         ',,,,"no_viewport, no_og_tags, psi: unavailable, visual: unavailable, ' +
         'composite without: visual code seo accessibility bestPractices",plumber,' +
-        ',60,,true,0,,,true,30.2672,-97.7431'
+        ',60,,true,0,,,true,30.2672,-97.7431,,'
     )
+  })
+
+  it('joins platform names and feature labels with "; " even when the visual score failed', () => {
+    const [, row] = candidatesToCsv([
+      scoredFixture({
+        visual: { points: null, costUsd: 0, platform: [], detectedFeatures: [] },
+        platform: ['WordPress', 'Elementor'],
+        detectedFeatures: [
+          { feature: 'online_booking', label: 'Online Booking', detail: 'Booking (Calendly)' },
+          { feature: 'reviews', label: 'Reviews & Testimonials', detail: 'Elfsight widget' },
+        ],
+      }),
+    ]).split('\n')
+
+    expect(row).toContain('visual: unavailable')
+    expect(row?.endsWith(',WordPress; Elementor,Online Booking; Reviews & Testimonials')).toBe(true)
   })
 
   it('fills PSI columns rounded to one decimal when available', () => {
@@ -719,7 +768,7 @@ describe('candidatesToCsv', () => {
         score: 47.123,
         psiAvailable: true,
         psi: { performance: 41.5, seo: 92, accessibility: 77.77, score: 72.58, bestPractices: 96.04, code: 60 },
-        visual: { points: 41, costUsd: 0.03 },
+        visual: { points: 41, costUsd: 0.03, platform: [], detectedFeatures: [] },
         lastChanged: '2019-04-02',
         stalenessSource: 'wayback',
       }),
@@ -729,7 +778,15 @@ describe('candidatesToCsv', () => {
     expect(cells[6]).toBe('47.1')
     expect(cells[9]).toBe('2019-04-02')
     expect(row).toContain(',72.6,41.5,92,77.8,')
-    expect(row?.endsWith(',41,60,,true,0,96,60,true,30.2672,-97.7431')).toBe(true)
+    expect(row?.endsWith(',41,60,,true,0,96,60,true,30.2672,-97.7431,,')).toBe(true)
+  })
+})
+
+describe('inspectionsToJson', () => {
+  it('maps each place_id to its full detected features', () => {
+    const detectedFeatures = [{ feature: 'reviews' as const, label: 'Reviews & Testimonials', detail: 'Elfsight widget' }]
+    const json = inspectionsToJson([scoredFixture({ detectedFeatures }), scoredFixture({ placeId: 'p2' })])
+    expect(JSON.parse(json)).toEqual({ p1: detectedFeatures, p2: [] })
   })
 })
 

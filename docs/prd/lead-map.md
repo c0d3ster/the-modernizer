@@ -71,6 +71,8 @@ interface Lead {
     performance: number | null   // not in the score; a talking point
   } | null
   notes: string            // e.g. "no_ssl, copyright 9 years behind"
+  platform: string[]       // e.g. ["WordPress", "Elementor"]; empty for greenfield and unreachable
+  detectedFeatures: DetectedProjectFeature[]   // from inspections.json; feeds c0d3ster's leads.detected_features
   screenshotUrl: string | null   // optional, uploaded to R2 on push
 }
 ```

@@ -141,7 +141,8 @@ pnpm discover --city Winchester --state VA --out-dir ../leads/winchester
 
 This runs Google Places search (needs `GOOGLE_PLACES_API_KEY`), filters out chains and businesses with too few or too many reviews, then scores every candidate with a website. It writes:
 
-- `candidates.csv`: scored businesses, lowest score first, with a `pitch` column
+- `candidates.csv`: scored businesses, lowest score first, with a `pitch` column and the detected `platform` and `detected_features`
+- `inspections.json`: the full features already on each scored site, keyed by `place_id`
 - `greenfield-leads.csv`: businesses with no website at all (a new build rather than a modernization)
 - `continuing-candidates.json`: the scoring input, so `--from-candidates <file>` can re-score without repeating the Places search
 - `run-summary.json`: the run's coverage funnel (found, deduped, filtered, skipped known, scored, unreachable, pitch), each query's result count, and the queries that hit the 60-result cap and need a finer split (`--zips`). The funnel and truncated queries are also printed at the end of the run.

@@ -456,6 +456,8 @@ Businesses with an existing website, sorted by modernity score ascending — low
 | `pitch` | boolean | Composite below the pitch threshold (81) |
 | `latitude` | number | Map pin from Google Places (`places.location`); empty for runs before coordinates were kept |
 | `longitude` | number | Map pin from Google Places |
+| `platform` | string | Site builders and CMSs detected, joined by `; ` (e.g. `WordPress; Elementor`). From the browser inspection, or the static homepage HTML with `--no-visual` |
+| `detected_features` | string | Labels of the features already on the site, joined by `; ` (e.g. `Online Booking; Reviews & Testimonials`). Empty with `--no-visual`; the full features per `place_id` are in `inspections.json` |
 
 Columns are only ever appended, so files written before a column existed still parse (missing trailing columns read as empty).
 

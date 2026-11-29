@@ -60,6 +60,7 @@ export {
 export {
   CANDIDATE_SCORE_COLUMNS,
   candidateScoreSchema,
+  CSV_LIST_SEPARATOR,
   parseCandidatesCsv,
   parseCsvRecords,
   COMPOSITE_WEIGHTS,
