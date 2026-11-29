@@ -399,6 +399,7 @@ describe('runDiscovery', () => {
         website: 'https://goodplumbing.example.com',
         placeId: 'continuing-1',
         reviewCount: 42,
+        rating: 4.6,
         phone: '(512) 555-0101',
         address: '1 Good St',
         city: 'Austin',
@@ -542,6 +543,7 @@ const baseCandidate: ContinuingCandidate = {
   website: 'https://goodplumbing.example.com',
   placeId: 'p1',
   reviewCount: 42,
+  rating: 4.4,
   phone: '(512) 555-0101',
   address: '1 Good St, Austin, TX',
   city: 'Austin',
@@ -588,7 +590,7 @@ describe('scoreCandidate', () => {
     expect(scored?.platform).toEqual(['WordPress'])
     expect(scored?.detectedFeatures).toEqual([])
     const [, row] = scored ? candidatesToCsv([scored]).split('\n') : []
-    expect(row?.endsWith(',WordPress,')).toBe(true)
+    expect(row?.endsWith(',WordPress,,p1,42,4.4')).toBe(true)
   })
 
   it('keeps the inspection platform and features when the visual score failed', async () => {
@@ -730,7 +732,8 @@ describe('candidatesToCsv', () => {
         'old_jquery,old_wp_theme,no_og_tags,table_layout,ie_compatible,static_score,' +
         'psi_score,psi_performance,psi_seo,psi_accessibility,notes,vertical,' +
         'visual_points,static_v2_score,copyright_years_behind,no_srcset,inline_styles,' +
-        'psi_best_practices,psi_code,pitch,latitude,longitude,platform,detected_features'
+        'psi_best_practices,psi_code,pitch,latitude,longitude,platform,detected_features,' +
+        'place_id,review_count,rating'
     )
   })
 
@@ -741,7 +744,7 @@ describe('candidatesToCsv', () => {
         'https://goodplumbing.example.com,50,false,true,,false,false,true,false,false,50,' +
         ',,,,"no_viewport, no_og_tags, psi: unavailable, visual: unavailable, ' +
         'composite without: visual code seo accessibility bestPractices",plumber,' +
-        ',60,,true,0,,,true,30.2672,-97.7431,,'
+        ',60,,true,0,,,true,30.2672,-97.7431,,,p1,42,4.4'
     )
   })
 
@@ -758,7 +761,7 @@ describe('candidatesToCsv', () => {
     ]).split('\n')
 
     expect(row).toContain('visual: unavailable')
-    expect(row?.endsWith(',WordPress; Elementor,Online Booking; Reviews & Testimonials')).toBe(true)
+    expect(row?.endsWith(',WordPress; Elementor,Online Booking; Reviews & Testimonials,p1,42,4.4')).toBe(true)
   })
 
   it('fills PSI columns rounded to one decimal when available', () => {
@@ -778,7 +781,7 @@ describe('candidatesToCsv', () => {
     expect(cells[6]).toBe('47.1')
     expect(cells[9]).toBe('2019-04-02')
     expect(row).toContain(',72.6,41.5,92,77.8,')
-    expect(row?.endsWith(',41,60,,true,0,96,60,true,30.2672,-97.7431,,')).toBe(true)
+    expect(row?.endsWith(',41,60,,true,0,96,60,true,30.2672,-97.7431,,,p1,42,4.4')).toBe(true)
   })
 })
 
@@ -810,10 +813,12 @@ describe('readContinuingCandidates', () => {
   it('reads a file written before candidates kept their vertical', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'discover-'))
     const filePath = path.join(dir, 'continuing-candidates.json')
-    const { vertical: _vertical, latitude: _latitude, longitude: _longitude, ...legacy } = baseCandidate
+    const { vertical: _vertical, latitude: _latitude, longitude: _longitude, rating: _rating, ...legacy } = baseCandidate
     await writeFile(filePath, JSON.stringify([legacy]), 'utf-8')
 
-    expect(await readContinuingCandidates(filePath)).toEqual([{ ...legacy, vertical: '', latitude: null, longitude: null }])
+    expect(await readContinuingCandidates(filePath)).toEqual([
+      { ...legacy, vertical: '', latitude: null, longitude: null, rating: null },
+    ])
   })
 })
 

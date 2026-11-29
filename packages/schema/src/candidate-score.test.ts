@@ -81,6 +81,17 @@ describe('parseCandidatesCsv', () => {
     expect(older).toMatchObject({ longitude: -75.978, platform: '', detected_features: '' })
   })
 
+  it('reads place_id, review count and rating, and files written before them', () => {
+    const row = 'A,,,,,https://a.example.com,62.5,false,false,,false,false,false,false,false,95,,,,,,plumber,55,70,9,true,140,77,60,true,36.8529,-75.978,WordPress,'
+    const [withPlace] = parseCandidatesCsv(`${HEADER}\n${row},ChIJ123,42,4.6\n`)
+    expect(withPlace).toMatchObject({ place_id: 'ChIJ123', review_count: 42, rating: 4.6 })
+    expect(parseCandidatesCsv(`${HEADER}\n${row},ChIJ123,42,\n`)[0]?.rating).toBeNull()
+    expect(() => parseCandidatesCsv(`${HEADER}\n${row},ChIJ123,42,6\n`)).toThrow('row 2')
+    const featuresOnly = CANDIDATE_SCORE_COLUMNS.slice(0, CANDIDATE_SCORE_COLUMNS.indexOf('detected_features') + 1).join(',')
+    const [older] = parseCandidatesCsv(`${featuresOnly}\n${row}\n`)
+    expect(older).toMatchObject({ place_id: '', review_count: null, rating: null })
+  })
+
   it('rejects a header with columns out of order', () => {
     const [first, second, ...rest] = CANDIDATE_SCORE_COLUMNS
     expect(() => parseCandidatesCsv(`${[second, first, ...rest].join(',')}\n`)).toThrow('header')
