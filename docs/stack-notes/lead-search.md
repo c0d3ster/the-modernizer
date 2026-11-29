@@ -76,3 +76,29 @@ Branch: overnight/2026-11-29/r1-03-t14-run-coverage-report
 
 - None from the acceptance criteria.
 - `pnpm check-types` still isn't allowed in this session's permissions, so CI is its first typecheck. Tests ran with `pnpm test -- --filter=@modernizer/scripts --force` from the repo root (52/52), which skips the stale turbo cache noted in #13. Lint is clean.
+
+## #15 Skip known leads, local
+
+Branch: overnight/2026-11-29/r1-04-t15-skip-known-leads
+
+### Decisions
+
+- `KnownLeadFilter = (placeIds: string[]) => Promise<Set<string>>` returns the ids to skip. Batch-shaped and async so M5's c0d3ster lookup is just another filter in the list. `skipKnownLeads(candidates, filters)` drops anything any filter flags.
+- The CLI builds the filter list before `loadCandidates`: a bad `--skip-seen` dir fails before any Places cost, and the seen files are read before a fresh run can overwrite them (same out-dir). M5 adds its filter to `knownLeadFilters` in the CLI action.
+- Only continuing candidates are skipped (they're what gets scored). `greenfield-leads.csv` is still written in full.
+- A path that isn't a directory, or a dir with none of the three files, throws. A CSV with no `place_id` column throws. The CSV column is looked up by header name, not position.
+- The unreachable file is `unreachable.csv` (the name `writeUnreachableCsv` and the integration test use). The CLI itself still doesn't write it, so real run folders only have the other two files for now.
+- `parseCsvRecords` in `@modernizer/schema` is now exported and reused, no second CSV parser.
+- CLI prints `Skipped N known lead(s)` only when `--skip-seen` is given. `buildRunSummary` takes optional `skippedKnownCount` (default 0); `candidates` passed to it is the pre-skip list, so the city/state labels survive an all-skipped `--from-candidates` run.
+
+### Interfaces
+
+- `KnownLeadFilter`, `KnownLeadSkip` types.
+- `loadSeenPlaceIds(dirs)`, `createSeenLeadFilter(dirs)`, `skipKnownLeads(candidates, filters)`.
+- `CONTINUING_CANDIDATES_FILE`, `GREENFIELD_LEADS_FILE`, `UNREACHABLE_FILE` constants.
+- `RunSummaryInput.skippedKnownCount?`; `parseCsvRecords` exported from `@modernizer/schema`.
+
+### Deviations
+
+- None from the acceptance criteria.
+- `pnpm check-types` still isn't allowed in this session's permissions, so CI is its first typecheck. Full `pnpm test` and `pnpm lint` pass (scripts 60/60).
