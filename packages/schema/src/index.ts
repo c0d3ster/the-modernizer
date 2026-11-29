@@ -61,6 +61,7 @@ export {
   CANDIDATE_SCORE_COLUMNS,
   candidateScoreSchema,
   parseCandidatesCsv,
+  parseCsvRecords,
   COMPOSITE_WEIGHTS,
   PITCH_THRESHOLD,
 } from './candidate-score.js'

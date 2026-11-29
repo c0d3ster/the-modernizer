@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -24,7 +24,13 @@ import {
   isKnownChain,
   routeStage2,
   runDiscovery,
+  createSeenLeadFilter,
+  loadSeenPlaceIds,
+  skipKnownLeads,
+  unreachableToCsv,
   type ContinuingCandidate,
+  type GreenfieldLead,
+  type KnownLeadFilter,
   type DiscoveryResult,
   type RawPlaceResultWithVertical,
   type ScoredCandidate,
@@ -895,5 +901,117 @@ describe('run coverage', () => {
     expect(formatRunFunnel(summary)).toBe(
       'Funnel: found -, deduped -, filtered -, skippedKnown 0, scored 2, unreachable 1, pitch 1\n'
     )
+  })
+})
+
+describe('known-lead skipping', () => {
+  const candidate = (placeId: string): ContinuingCandidate => ({ ...baseCandidate, placeId })
+
+  const greenfieldLead = (placeId: string, overrides: Partial<GreenfieldLead> = {}): GreenfieldLead => ({
+    businessName: 'Corner Bakery',
+    phone: '(512) 555-0100',
+    address: '1 Main St, Austin, TX 78701',
+    city: 'Austin',
+    state: 'TX',
+    vertical: 'restaurant',
+    reviewCount: 12,
+    rating: 4.5,
+    placeId,
+    latitude: null,
+    longitude: null,
+    ...overrides,
+  })
+
+  interface RunDirFiles {
+    continuing?: ContinuingCandidate[]
+    greenfield?: string
+    unreachable?: string
+  }
+
+  const runDir = async ({ continuing, greenfield, unreachable }: RunDirFiles): Promise<string> => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'skip-seen-'))
+    if (continuing) await writeFile(path.join(dir, 'continuing-candidates.json'), JSON.stringify(continuing))
+    if (greenfield !== undefined) await writeFile(path.join(dir, 'greenfield-leads.csv'), greenfield)
+    if (unreachable !== undefined) await writeFile(path.join(dir, 'unreachable.csv'), unreachable)
+    return dir
+  }
+
+  it('unions place_ids from every file across overlapping run dirs', async () => {
+    const first = await runDir({
+      continuing: [candidate('p1'), candidate('p2')],
+      greenfield: greenfieldLeadsToCsv([greenfieldLead('g1')]),
+    })
+    const second = await runDir({
+      greenfield: greenfieldLeadsToCsv([greenfieldLead('g1'), greenfieldLead('g2')]),
+      unreachable: unreachableToCsv([candidate('p2'), candidate('u1')]),
+    })
+
+    const seen = await loadSeenPlaceIds([first, second])
+
+    expect([...seen].sort()).toEqual(['g1', 'g2', 'p1', 'p2', 'u1'])
+  })
+
+  it('accepts a dir with only continuing-candidates.json', async () => {
+    const dir = await runDir({ continuing: [candidate('p1')] })
+
+    expect([...(await loadSeenPlaceIds([dir]))]).toEqual(['p1'])
+  })
+
+  it('rejects a missing dir', async () => {
+    const missing = path.join(await mkdtemp(path.join(tmpdir(), 'skip-seen-')), 'nope')
+
+    await expect(loadSeenPlaceIds([missing])).rejects.toThrow(/is not a directory/)
+  })
+
+  it('rejects a dir with none of the run output files', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'skip-seen-'))
+    await mkdir(path.join(dir, 'shots'))
+
+    await expect(loadSeenPlaceIds([dir])).rejects.toThrow(/has none of continuing-candidates\.json/)
+  })
+
+  it('reads place_id from CSVs with quoted commas, quotes and newlines', async () => {
+    const written = greenfieldLeadsToCsv([
+      greenfieldLead('g1', { businessName: 'Smith, Jones & "Sons"', address: 'Suite 2\n1 Main St, Austin' }),
+    ])
+    // Columns in another order, CRLF line endings, a quoted place_id
+    const handWritten = 'place_id,business_name\r\n"u1","Ace ""Best"", Inc"\r\nu2,Plain\r\n'
+    const dir = await runDir({ greenfield: written, unreachable: handWritten })
+
+    expect([...(await loadSeenPlaceIds([dir]))].sort()).toEqual(['g1', 'u1', 'u2'])
+  })
+
+  it('rejects a CSV with no place_id column', async () => {
+    const dir = await runDir({ unreachable: 'business_name,phone\nAce,555\n' })
+
+    await expect(loadSeenPlaceIds([dir])).rejects.toThrow(/no place_id column/)
+  })
+
+  it('skips known candidates, layers filters, and reports the count in the summary', async () => {
+    const dir = await runDir({ continuing: [candidate('p1')], greenfield: greenfieldLeadsToCsv([greenfieldLead('p3')]) })
+    const seenFilter = await createSeenLeadFilter([dir])
+    // Stand-in for the c0d3ster lookup layered on top
+    const remoteFilter: KnownLeadFilter = async (placeIds) => new Set(placeIds.filter((id) => id === 'p4'))
+    const candidates = ['p1', 'p2', 'p3', 'p4', 'p5'].map(candidate)
+
+    const { candidates: kept, skippedKnownCount } = await skipKnownLeads(candidates, [seenFilter, remoteFilter])
+
+    expect(kept.map(({ placeId }) => placeId)).toEqual(['p2', 'p5'])
+    expect(skippedKnownCount).toBe(3)
+
+    const summary = buildRunSummary({
+      candidates,
+      skippedKnownCount,
+      scoring: { ranked: [], unreachable: [] },
+      ranAt: new Date('2026-11-29T08:00:00.000Z'),
+    })
+    expect(summary.coverage.skippedKnownCount).toBe(3)
+    expect(formatRunFunnel(summary)).toContain('skippedKnown 3')
+  })
+
+  it('keeps every candidate when no filter is given', async () => {
+    const candidates = [candidate('p1')]
+
+    expect(await skipKnownLeads(candidates, [])).toEqual({ candidates, skippedKnownCount: 0 })
   })
 })
