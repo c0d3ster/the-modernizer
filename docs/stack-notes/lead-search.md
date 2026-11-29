@@ -156,3 +156,20 @@ Branch: overnight/2026-11-29/r1-06-t17-discovery-run-export
 
 - None from the acceptance criteria.
 - `pnpm check-types` still isn't allowed in this session's permissions, so CI is its first typecheck. Full `pnpm test` and `pnpm lint` pass.
+
+## #18 Verify Places API (New) Text Search pricing
+
+Branch: overnight/2026-11-29/r1-07-t18-places-pricing
+
+### Decisions
+
+- `docs/market-discovery.md` Method P1 now states one reusable figure for N4: `$0.035 per Text Search request, first 1,000 requests/month free` (Text Search Enterprise, 0-100,000 tier). Each `pageToken` page bills as its own request.
+- Worked Virginia Beach estimate: 12 assumed residential ZIPs x 9 default verticals x 1-3 pages. Worst case is 324 requests ($11.34 past the free cap), typical is 162 ($5.67) at an assumed 1.5 pages per query. One run fits inside the free cap.
+
+### Interfaces
+
+- None (docs only).
+
+### Deviations
+
+- The price is unverified. WebFetch, WebSearch, the browser and curl were all denied in this session, so the figure comes from Google's post-March-2025 price list as remembered and is marked unverified in the doc. The PR carries a NEEDS HUMAN step to confirm it against the pricing page and add the check date. N4 should not hard-code the figure until that's done.
