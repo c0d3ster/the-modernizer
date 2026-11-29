@@ -50,3 +50,29 @@ Branch: overnight/2026-11-29/r1-02-t13-split-places-queries-by-zip
 - None from the acceptance criteria.
 - `pnpm check-types` isn't allowed in this session's permissions, so CI is its first run here.
 - Turbo's `test` inputs are `src/**`, but `@modernizer/scripts` keeps its tests at the package root, so `pnpm test` from the repo root replays a stale cached result for that package. Ran `pnpm test` inside `scripts/` instead (47/47). Logged as a Discovered item in the PR body.
+
+## #14 Run coverage report
+
+Branch: overnight/2026-11-29/r1-03-t14-run-coverage-report
+
+### Decisions
+
+- `fetchAllPagesForQuery` returns `{ results, truncated }`. `truncated` is true only when a token is still set after page 3; an empty page clears the token, so it never counts as truncated.
+- `routeStage2` returns `filteredCount`: has-website results dropped for a chain or out-of-bounds review count. Greenfield results are not "filtered".
+- `runDiscovery` records one `QueryCoverage` per successful query (a failed query is logged and skipped, not recorded). `area` is the ZIP, or the city on an unsplit run. It also returns `foundCount` (raw, pre-dedupe), `dedupedCount`, `filteredCount`.
+- `buildRunSummary` builds `run-summary.json`: `{ city, state, area, ranAt, coverage, queries }`. `coverage` field names match `DiscoveryRunExport.coverage` (`foundCount`, `dedupedCount`, `filteredCount`, `skippedKnownCount`, `scoredCount`, `unreachableCount`, `pitchCount`, `truncatedQueries`). `area` is `{ kind: 'zips', zips }` or `{ kind: 'city', city, state }`.
+- `skippedKnownCount` is hardcoded 0 in `buildRunSummary` until #15.
+- `--from-candidates`: `foundCount`/`dedupedCount`/`filteredCount`/`truncatedQueries`/`queries`/`area` are null; `city`/`state` come from the first candidate (null if none).
+- `ranAt` is taken at CLI start, before discovery.
+- CLI prints `Funnel: found N, deduped N, ...` (`-` for null), then the truncated queries, then `Run summary -> <path>`.
+
+### Interfaces
+
+- `QueryPages`, `QueryCoverage`, `SearchArea` (v1 kinds only), `RunCoverage`, `RunSummary`, `RunSummaryInput` types.
+- `buildRunSummary(input)`, `formatRunFunnel(summary)`, `writeRunSummary(summary, outDir): Promise<string>` (returns the file path), `RUN_SUMMARY_FILE`.
+- `Stage2Routing.filteredCount`, `DiscoveryResult.queries` / `foundCount` / `dedupedCount` / `filteredCount`.
+
+### Deviations
+
+- None from the acceptance criteria.
+- `pnpm check-types` still isn't allowed in this session's permissions, so CI is its first typecheck. Tests ran with `pnpm test -- --filter=@modernizer/scripts --force` from the repo root (52/52), which skips the stale turbo cache noted in #13. Lint is clean.
