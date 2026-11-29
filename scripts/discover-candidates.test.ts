@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -7,7 +7,10 @@ import { z } from 'zod'
 
 import {
   buildPlacesQuery,
+  buildRunSummary,
   candidatesToCsv,
+  formatRunFunnel,
+  writeRunSummary,
   fetchHomepage,
   rankCandidates,
   readContinuingCandidates,
@@ -22,6 +25,7 @@ import {
   routeStage2,
   runDiscovery,
   type ContinuingCandidate,
+  type DiscoveryResult,
   type RawPlaceResultWithVertical,
   type ScoredCandidate,
 } from './discover-candidates.js'
@@ -130,7 +134,7 @@ describe('routeStage2', () => {
     const records: RawPlaceResultWithVertical[] = [
       { ...base, placeId: 'p2', name: 'Too New Co', reviewCount: 4 },
     ]
-    expect(routeStage2(records)).toEqual({ continuing: [], greenfield: [] })
+    expect(routeStage2(records)).toEqual({ continuing: [], greenfield: [], filteredCount: 1 })
   })
 
   it('keeps has-website results at the review count boundaries', () => {
@@ -145,14 +149,14 @@ describe('routeStage2', () => {
     const records: RawPlaceResultWithVertical[] = [
       { ...base, placeId: 'p5', name: 'Too Big Co', reviewCount: 501 },
     ]
-    expect(routeStage2(records)).toEqual({ continuing: [], greenfield: [] })
+    expect(routeStage2(records)).toEqual({ continuing: [], greenfield: [], filteredCount: 1 })
   })
 
   it('drops known chains even with a qualifying review count', () => {
     const records: RawPlaceResultWithVertical[] = [
       { ...base, placeId: 'p6', name: "Domino's Pizza", reviewCount: 50 },
     ]
-    expect(routeStage2(records)).toEqual({ continuing: [], greenfield: [] })
+    expect(routeStage2(records)).toEqual({ continuing: [], greenfield: [], filteredCount: 1 })
   })
 
   it('continues has-website, non-chain, in-range results', () => {
@@ -222,13 +226,15 @@ describe('fetchAllPagesForQuery', () => {
         ),
     })) as unknown as typeof fetch
 
-    const results = await fetchAllPagesForQuery('plumber Austin TX', {
+    const { results, truncated } = await fetchAllPagesForQuery('plumber Austin TX', {
       apiKey: 'test-key',
       fetchImpl,
     })
 
     expect(fetchImpl).toHaveBeenCalledTimes(3)
     expect(results).toHaveLength(3)
+    // A token remains after page 3: more results than the cap returned
+    expect(truncated).toBe(true)
   }, 10000)
 
   it('POSTs to the Places API (New) with key, field mask, and page token headers/body', async () => {
@@ -269,11 +275,11 @@ describe('fetchAllPagesForQuery', () => {
       json: async () => ({}),
     })) as unknown as typeof fetch
 
-    const results = await fetchAllPagesForQuery('nothing Austin TX', {
+    const pages = await fetchAllPagesForQuery('nothing Austin TX', {
       apiKey: 'test-key',
       fetchImpl,
     })
-    expect(results).toEqual([])
+    expect(pages).toEqual({ results: [], truncated: false })
   })
 
   it('stops paging on an empty page even when it carries a next page token', async () => {
@@ -286,13 +292,34 @@ describe('fetchAllPagesForQuery', () => {
       json: async () => pages.shift() ?? textSearchPage([{ id: 'unexpected', name: 'Extra Co' }]),
     })) as unknown as typeof fetch
 
-    const results = await fetchAllPagesForQuery('plumber 23451 VA', {
+    const { results, truncated } = await fetchAllPagesForQuery('plumber 23451 VA', {
       apiKey: 'test-key',
       fetchImpl,
     })
 
     expect(fetchImpl).toHaveBeenCalledTimes(2)
     expect(results.map((result) => result.placeId)).toEqual(['p1'])
+    expect(truncated).toBe(false)
+  }, 10000)
+
+  it('is not truncated when a query ends early with no next page token', async () => {
+    const pages = [
+      textSearchPage([{ id: 'p1', name: 'One Co' }], 'tok-2'),
+      textSearchPage([{ id: 'p2', name: 'Two Co' }]),
+    ]
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => pages.shift() ?? textSearchPage([{ id: 'unexpected', name: 'Extra Co' }]),
+    })) as unknown as typeof fetch
+
+    const { results, truncated } = await fetchAllPagesForQuery('plumber 23451 VA', {
+      apiKey: 'test-key',
+      fetchImpl,
+    })
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(results.map((result) => result.placeId)).toEqual(['p1', 'p2'])
+    expect(truncated).toBe(false)
   }, 10000)
 })
 
@@ -724,5 +751,149 @@ describe('readContinuingCandidates', () => {
     await writeFile(filePath, JSON.stringify([legacy]), 'utf-8')
 
     expect(await readContinuingCandidates(filePath)).toEqual([{ ...legacy, vertical: '', latitude: null, longitude: null }])
+  })
+})
+
+describe('run coverage', () => {
+  const withSite = (id: string, name: string, userRatingCount = 50): FakePlace => ({
+    id,
+    name,
+    websiteUri: `https://${id}.example.com`,
+    userRatingCount,
+  })
+
+  // 23451 fills all three pages and still has a token (truncated); 23452 ends after one page.
+  // The shared place comes back from both, one is a chain, one has too few reviews.
+  const pagesByRequest: Record<string, ReturnType<typeof textSearchPage>> = {
+    'plumber 23451 VA|': textSearchPage([withSite('shared', 'Shared Plumbing'), withSite('a1', 'A One')], 'a-2'),
+    'plumber 23451 VA|a-2': textSearchPage([withSite('a2', 'A Two')], 'a-3'),
+    'plumber 23451 VA|a-3': textSearchPage([withSite('a3', 'Jiffy Lube', 200)], 'a-4'),
+    'plumber 23452 VA|': textSearchPage([
+      withSite('shared', 'Shared Plumbing'),
+      withSite('b1', 'B Too New', 2),
+      { id: 'b2', name: 'B No Site' },
+    ]),
+  }
+
+  const zipsConfig = { city: 'Virginia Beach', state: 'VA', businessTypes: ['plumber'], zips: ['23451', '23452'] }
+
+  const discoverZips = async (): Promise<DiscoveryResult> => {
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = z
+        .object({ textQuery: z.string(), pageToken: z.string().optional() })
+        .parse(JSON.parse(String(init.body)))
+      const page = pagesByRequest[`${body.textQuery}|${body.pageToken ?? ''}`]
+      if (!page) throw new Error(`unexpected request: ${body.textQuery} ${body.pageToken ?? ''}`)
+      return { ok: true, json: async () => page }
+    }) as unknown as typeof fetch
+    return runDiscovery(zipsConfig, { apiKey: 'test-key', fetchImpl })
+  }
+
+  const scoring = {
+    ranked: [scoredFixture({ placeId: 'shared', pitch: true }), scoredFixture({ placeId: 'a1', pitch: false })],
+    unreachable: [{ ...baseCandidate, placeId: 'a2' }],
+  }
+  const ranAt = new Date('2026-11-29T08:00:00.000Z')
+
+  it('records each query and counts found, deduped, and filtered', async () => {
+    const result = await discoverZips()
+
+    expect(result.queries).toEqual([
+      { query: 'plumber 23451 VA', vertical: 'plumber', area: '23451', resultCount: 4, truncated: true },
+      { query: 'plumber 23452 VA', vertical: 'plumber', area: '23452', resultCount: 3, truncated: false },
+    ])
+    expect(result.placesRequests).toBe(4)
+    expect(result.foundCount).toBe(7)
+    expect(result.dedupedCount).toBe(6)
+    // Jiffy Lube (chain) and B Too New (review count)
+    expect(result.filteredCount).toBe(2)
+    expect(result.continuing.map(({ placeId }) => placeId)).toEqual(['shared', 'a1', 'a2'])
+    expect(result.greenfield.map(({ placeId }) => placeId)).toEqual(['b2'])
+  }, 10000)
+
+  it('writes run-summary.json with the area, funnel, and truncated queries', async () => {
+    const result = await discoverZips()
+    const summary = buildRunSummary({
+      discovery: { config: zipsConfig, result },
+      candidates: result.continuing,
+      scoring,
+      ranAt,
+    })
+    const dir = await mkdtemp(path.join(tmpdir(), 'discover-'))
+    const filePath = await writeRunSummary(summary, dir)
+
+    expect(filePath).toBe(path.join(dir, 'run-summary.json'))
+    const written: unknown = JSON.parse(await readFile(filePath, 'utf-8'))
+    expect(written).toEqual({
+      city: 'Virginia Beach',
+      state: 'VA',
+      area: { kind: 'zips', zips: ['23451', '23452'] },
+      ranAt: '2026-11-29T08:00:00.000Z',
+      coverage: {
+        foundCount: 7,
+        dedupedCount: 6,
+        filteredCount: 2,
+        skippedKnownCount: 0,
+        scoredCount: 2,
+        unreachableCount: 1,
+        pitchCount: 1,
+        truncatedQueries: ['plumber 23451 VA'],
+      },
+      queries: result.queries,
+    })
+
+    expect(formatRunFunnel(summary)).toBe(
+      'Funnel: found 7, deduped 6, filtered 2, skippedKnown 0, scored 2, unreachable 1, pitch 1\n' +
+        'Truncated queries (hit the 60-result cap, need a finer split):\n' +
+        '  plumber 23451 VA\n'
+    )
+  }, 10000)
+
+  it('uses a city area when the run was not split by ZIP', () => {
+    const summary = buildRunSummary({
+      discovery: {
+        config: { city: 'Austin', state: 'TX', businessTypes: ['plumber'] },
+        result: {
+          continuing: [],
+          greenfield: [],
+          placesRequests: 1,
+          queries: [{ query: 'plumber Austin TX', vertical: 'plumber', area: 'Austin', resultCount: 0, truncated: false }],
+          foundCount: 0,
+          dedupedCount: 0,
+          filteredCount: 0,
+        },
+      },
+      candidates: [],
+      scoring: { ranked: [], unreachable: [] },
+      ranAt,
+    })
+
+    expect(summary.area).toEqual({ kind: 'city', city: 'Austin', state: 'TX' })
+    expect(summary.coverage.truncatedQueries).toEqual([])
+  })
+
+  it('leaves the Places counts null on --from-candidates', () => {
+    const summary = buildRunSummary({ candidates: [baseCandidate], scoring, ranAt })
+
+    expect(summary).toEqual({
+      city: 'Austin',
+      state: 'TX',
+      area: null,
+      ranAt: '2026-11-29T08:00:00.000Z',
+      coverage: {
+        foundCount: null,
+        dedupedCount: null,
+        filteredCount: null,
+        skippedKnownCount: 0,
+        scoredCount: 2,
+        unreachableCount: 1,
+        pitchCount: 1,
+        truncatedQueries: null,
+      },
+      queries: null,
+    })
+    expect(formatRunFunnel(summary)).toBe(
+      'Funnel: found -, deduped -, filtered -, skippedKnown 0, scored 2, unreachable 1, pitch 1\n'
+    )
   })
 })
