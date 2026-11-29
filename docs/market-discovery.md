@@ -122,8 +122,25 @@ These replace the manual Google Maps browsing with API calls. They require API k
 The most direct path: search by business type and location, get a list of businesses with their website URLs.
 
 **API used:** Google Places API (New) Text Search (`places:searchText`). The legacy Places API (`/maps/api/place/...`) is not available to newly created Google Cloud projects.
-**Cost:** ~$0.017 per request, $200/month free credit (enough for thousands of queries)
+**Cost:** $35.00 per 1,000 requests ($0.035 per request), first 1,000 requests per month free. SKU: Text Search Enterprise. **Unverified, needs a human check:** this session had no web access, so the figure comes from Google's post-March-2025 price list as remembered, not from a fetched page. Confirm or correct it against [Google Maps Platform pricing](https://developers.google.com/maps/billing-and-pricing/pricing) (checked: not yet, 2026-11-29) and update the date. Google replaced the old $200/month credit with per-SKU free monthly caps on 2025-03-01.
 **Requires:** Google Cloud project with Places API (New) enabled
+
+**Price for cost estimates (N4 reuses this):** `$0.035 per Text Search request, first 1,000 requests/month free` (Text Search Enterprise, 0-100,000 tier). Every page is its own request: a `pageToken` call bills the same as the first page.
+
+**Worked estimate: ZIP-split Virginia Beach run**
+
+Requests = ZIPs x verticals x pages per query. Assumed counts are labeled.
+
+- ZIPs: 12 (assumed: 23451-23457, 23459-23462, 23464, the residential ZIPs; PO-box and single-business ZIPs left out)
+- Verticals: 9 (the default `--types` list in `scripts/discover-candidates.ts`)
+- Pages: 1-3 per query (the runner stops on an empty page or a missing `nextPageToken`)
+
+| Case | Pages per query | Requests | Cost past the free cap | Cost inside the free cap |
+|---|---|---|---|---|
+| Worst | 3 (assumed: every query fills 60 results) | 12 x 9 x 3 = 324 | 324 x $0.035 = $11.34 | $0 |
+| Typical | 1.5 average (assumed: dense verticals like restaurant and plumber page out, sparse ones like veterinarian and chiropractor stop at page 1) | 12 x 9 x 1.5 = 162 | 162 x $0.035 = $5.67 | $0 |
+
+One run fits inside the 1,000 free requests, so a single worst-case run each month costs nothing. About three worst-case runs (or six typical ones) use the whole monthly cap; anything past that bills at $0.035 per request.
 
 **Endpoint:**
 ```
