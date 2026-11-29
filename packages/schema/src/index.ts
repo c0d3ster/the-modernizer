@@ -115,6 +115,24 @@ export {
 } from './visual-score.js'
 export type { FindingCheck, Pitch, VisualFinding, VisualIssue, VisualScore, VisualScoreModelOutput } from './visual-score.js'
 
+export {
+  DISCOVERY_RUN_EXPORT_VERSION,
+  LEAD_KINDS,
+  discoveryRunExportSchema,
+  leadSchema,
+  leadSignalsSchema,
+  runCoverageSchema,
+  searchAreaSchema,
+} from './discovery-run-export.js'
+export type {
+  DiscoveryRunExport,
+  Lead,
+  LeadKind,
+  LeadSignals,
+  RunCoverageExport,
+  SearchArea,
+} from './discovery-run-export.js'
+
 export { VERTICAL_IDS } from './vertical.js'
 export { verticalIdSchema } from './validation.js'
 export type { VerticalId } from './vertical.js'

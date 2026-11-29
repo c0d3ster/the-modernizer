@@ -66,6 +66,10 @@ export const CANDIDATE_SCORE_COLUMNS = [
   // Names (platform) or labels (detected_features) joined by "; "; the full features are in inspections.json.
   'platform',
   'detected_features',
+  // From Places. place_id is the lead's upsert key in c0d3ster (DiscoveryRunExport).
+  'place_id',
+  'review_count',
+  'rating',
 ] as const
 
 // Separator for the list cells above
@@ -108,6 +112,12 @@ const optionalCsvCoordinate = (limit: number): z.ZodType<number | null, z.ZodTyp
     (value) => (value === '' || value === undefined ? null : typeof value === 'string' ? Number(value) : value),
     z.number().min(-limit).max(limit).nullable()
   )
+
+// Google's 1-5 star average; empty when the place has no rating
+const optionalCsvRating = z.preprocess(
+  (value) => (value === '' || value === undefined ? null : typeof value === 'string' ? Number(value) : value),
+  z.number().min(0).max(5).nullable()
+)
 
 // Missing in files written before the column existed
 const optionalCsvText = z.preprocess((value) => value ?? '', z.string())
@@ -155,6 +165,9 @@ export const candidateScoreSchema = z.object({
   longitude: optionalCsvCoordinate(180),
   platform: optionalCsvText,
   detected_features: optionalCsvText,
+  place_id: optionalCsvText,
+  review_count: optionalCsvCount,
+  rating: optionalCsvRating,
 })
 
 export type CandidateScore = z.infer<typeof candidateScoreSchema>

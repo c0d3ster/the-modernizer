@@ -37,7 +37,7 @@ import type {
   VisualOutcome,
 } from '@modernizer/discovery'
 import { CANDIDATE_SCORE_COLUMNS, CSV_LIST_SEPARATOR, parseCsvRecords } from '@modernizer/schema'
-import type { DetectedProjectFeature } from '@modernizer/schema'
+import type { DetectedProjectFeature, SearchArea } from '@modernizer/schema'
 import { z } from 'zod'
 
 const PLACES_TEXT_SEARCH_ENDPOINT = 'https://places.googleapis.com/v1/places:searchText'
@@ -314,6 +314,8 @@ export interface ContinuingCandidate {
   website: string
   placeId: string
   reviewCount: number
+  // Google's star average; null when unrated, or in handoff files written before it was kept
+  rating: number | null
   phone: string
   address: string
   city: string
@@ -413,6 +415,7 @@ export const runDiscovery = async (
       website: record.website ?? '',
       placeId: record.placeId,
       reviewCount: record.reviewCount,
+      rating: record.rating,
       phone: record.phone,
       address: record.address,
       city: config.city,
@@ -748,6 +751,9 @@ export const candidatesToCsv = (candidates: ScoredCandidate[]): string => {
       candidate.longitude ?? '',
       candidate.platform.join(CSV_LIST_SEPARATOR),
       candidate.detectedFeatures.map((f) => f.label).join(CSV_LIST_SEPARATOR),
+      candidate.placeId,
+      candidate.reviewCount,
+      candidate.rating ?? '',
     ])
   })
   return [toCsvRow([...CANDIDATES_CSV_HEADER]), ...rows].join('\n') + '\n'
@@ -782,6 +788,8 @@ export const UNREACHABLE_CSV_HEADER = [
   'place_id',
   'latitude',
   'longitude',
+  'vertical',
+  'rating',
 ] as const
 
 export const unreachableToCsv = (candidates: ContinuingCandidate[]): string => {
@@ -797,6 +805,8 @@ export const unreachableToCsv = (candidates: ContinuingCandidate[]): string => {
       candidate.placeId,
       candidate.latitude ?? '',
       candidate.longitude ?? '',
+      candidate.vertical,
+      candidate.rating ?? '',
     ])
   )
   return [toCsvRow([...UNREACHABLE_CSV_HEADER]), ...rows].join('\n') + '\n'
@@ -812,11 +822,6 @@ export const writeUnreachableCsv = async (
 // ---------------------------------------------------------------------------
 // Run summary: the coverage funnel per docs/prd/lead-map.md "Run coverage"
 // ---------------------------------------------------------------------------
-
-// The v1 kinds of DiscoveryRunExport's SearchArea
-export type SearchArea =
-  | { kind: 'city'; city: string; state: string }
-  | { kind: 'zips'; zips: string[] }
 
 // Field names match DiscoveryRunExport.coverage. The Places counts are null on a
 // --from-candidates run, which skips Stages 1-2.
@@ -926,6 +931,8 @@ const ContinuingCandidatesFileSchema = z.array(
     website: z.string().min(1),
     placeId: z.string(),
     reviewCount: z.number(),
+    // Files written before the rating was kept have no field
+    rating: z.number().nullable().default(null),
     phone: z.string(),
     address: z.string(),
     city: z.string(),
@@ -953,6 +960,7 @@ export const readContinuingCandidates = async (
 // known-leads lookup can run as another filter next to the local --skip-seen one.
 export type KnownLeadFilter = (placeIds: string[]) => Promise<Set<string>>
 
+export const CANDIDATES_FILE = 'candidates.csv'
 export const CONTINUING_CANDIDATES_FILE = 'continuing-candidates.json'
 export const GREENFIELD_LEADS_FILE = 'greenfield-leads.csv'
 export const UNREACHABLE_FILE = 'unreachable.csv'
@@ -1148,9 +1156,10 @@ program.action(async (opts: CliOptions) => {
     }).finally(() => visualScorer?.close())
     const { ranked, unreachable } = scoring
 
-    const candidatesPath = path.join(opts.outDir, 'candidates.csv')
+    const candidatesPath = path.join(opts.outDir, CANDIDATES_FILE)
     await writeCandidatesCsv(ranked, candidatesPath)
     await writeInspectionsJson(ranked, path.join(opts.outDir, INSPECTIONS_FILE))
+    await writeUnreachableCsv(unreachable, path.join(opts.outDir, UNREACHABLE_FILE))
 
     process.stdout.write(
       `Scored ${ranked.length} candidate(s) -> ${candidatesPath}` +
