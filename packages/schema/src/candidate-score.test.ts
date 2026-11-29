@@ -72,6 +72,15 @@ describe('parseCandidatesCsv', () => {
     expect(() => parseCandidatesCsv(`${HEADER}\n${row},136.8,-75.9\n`)).toThrow('row 2')
   })
 
+  it('reads platform and detected features, and files written before them', () => {
+    const row = 'A,,,,,https://a.example.com,62.5,false,false,,false,false,false,false,false,95,,,,,,plumber,55,70,9,true,140,77,60,true,36.8529,-75.978'
+    const [withPlatform] = parseCandidatesCsv(`${HEADER}\n${row},WordPress; Divi,Online Booking\n`)
+    expect(withPlatform).toMatchObject({ platform: 'WordPress; Divi', detected_features: 'Online Booking' })
+    const coordsOnly = CANDIDATE_SCORE_COLUMNS.slice(0, CANDIDATE_SCORE_COLUMNS.indexOf('longitude') + 1).join(',')
+    const [older] = parseCandidatesCsv(`${coordsOnly}\n${row}\n`)
+    expect(older).toMatchObject({ longitude: -75.978, platform: '', detected_features: '' })
+  })
+
   it('rejects a header with columns out of order', () => {
     const [first, second, ...rest] = CANDIDATE_SCORE_COLUMNS
     expect(() => parseCandidatesCsv(`${[second, first, ...rest].join(',')}\n`)).toThrow('header')

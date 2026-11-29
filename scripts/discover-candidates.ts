@@ -23,6 +23,7 @@ import {
   computeStaticV2,
   createRateLimiter,
   createVisualScorer,
+  detectPlatforms,
   fetchCdxSnapshots,
   fetchPsiScore,
 } from '@modernizer/discovery'
@@ -35,7 +36,8 @@ import type {
   StaticV2Result,
   VisualOutcome,
 } from '@modernizer/discovery'
-import { CANDIDATE_SCORE_COLUMNS, parseCsvRecords } from '@modernizer/schema'
+import { CANDIDATE_SCORE_COLUMNS, CSV_LIST_SEPARATOR, parseCsvRecords } from '@modernizer/schema'
+import type { DetectedProjectFeature } from '@modernizer/schema'
 import { z } from 'zod'
 
 const PLACES_TEXT_SEARCH_ENDPOINT = 'https://places.googleapis.com/v1/places:searchText'
@@ -563,6 +565,9 @@ export interface ScoredCandidate extends ContinuingCandidate {
   stalenessSource: StalenessSource
   psi: PsiScoreResult | null
   visual: VisualOutcome | null
+  // From the browser inspection; platform falls back to the static homepage HTML without one
+  platform: string[]
+  detectedFeatures: DetectedProjectFeature[]
 }
 
 export interface ScoringOptions {
@@ -636,6 +641,8 @@ export const scoreCandidate = async (
     stalenessSource: staleness.source,
     psi,
     visual,
+    platform: visual?.platform.length ? visual.platform : detectPlatforms(homepage.html),
+    detectedFeatures: visual?.detectedFeatures ?? [],
   }
 }
 
@@ -696,7 +703,7 @@ const buildCandidateNotes = (candidate: ScoredCandidate): string => {
     parts.push('staleness: copyright fallback (no Wayback data)')
   }
   if (!candidate.psiAvailable) parts.push('psi: unavailable')
-  if (!candidate.visual) parts.push('visual: unavailable')
+  if ((candidate.visual?.points ?? null) === null) parts.push('visual: unavailable')
   if (candidate.missing.length) parts.push(`composite without: ${candidate.missing.join(' ')}`)
   return parts.join(', ')
 }
@@ -739,9 +746,19 @@ export const candidatesToCsv = (candidates: ScoredCandidate[]): string => {
       candidate.pitch,
       candidate.latitude ?? '',
       candidate.longitude ?? '',
+      candidate.platform.join(CSV_LIST_SEPARATOR),
+      candidate.detectedFeatures.map((f) => f.label).join(CSV_LIST_SEPARATOR),
     ])
   })
   return [toCsvRow([...CANDIDATES_CSV_HEADER]), ...rows].join('\n') + '\n'
+}
+
+// Full detected features per place_id, next to candidates.csv (which only has their labels)
+export const inspectionsToJson = (candidates: ScoredCandidate[]): string =>
+  JSON.stringify(Object.fromEntries(candidates.map((c) => [c.placeId, c.detectedFeatures])), null, 2) + '\n'
+
+export const writeInspectionsJson = async (candidates: ScoredCandidate[], filePath: string): Promise<void> => {
+  await writeFile(filePath, inspectionsToJson(candidates), 'utf-8')
 }
 
 export const writeCandidatesCsv = async (
@@ -939,6 +956,7 @@ export type KnownLeadFilter = (placeIds: string[]) => Promise<Set<string>>
 export const CONTINUING_CANDIDATES_FILE = 'continuing-candidates.json'
 export const GREENFIELD_LEADS_FILE = 'greenfield-leads.csv'
 export const UNREACHABLE_FILE = 'unreachable.csv'
+export const INSPECTIONS_FILE = 'inspections.json'
 
 const isNotFound = (err: unknown): boolean => err instanceof Error && 'code' in err && err.code === 'ENOENT'
 
@@ -1132,6 +1150,7 @@ program.action(async (opts: CliOptions) => {
 
     const candidatesPath = path.join(opts.outDir, 'candidates.csv')
     await writeCandidatesCsv(ranked, candidatesPath)
+    await writeInspectionsJson(ranked, path.join(opts.outDir, INSPECTIONS_FILE))
 
     process.stdout.write(
       `Scored ${ranked.length} candidate(s) -> ${candidatesPath}` +

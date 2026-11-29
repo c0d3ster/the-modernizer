@@ -62,7 +62,14 @@ export const CANDIDATE_SCORE_COLUMNS = [
   // Map pin from Google Places, for showing leads on a map
   'latitude',
   'longitude',
+  // From the browser inspection, or the static homepage HTML for platform on --no-visual runs.
+  // Names (platform) or labels (detected_features) joined by "; "; the full features are in inspections.json.
+  'platform',
+  'detected_features',
 ] as const
+
+// Separator for the list cells above
+export const CSV_LIST_SEPARATOR = '; '
 
 // Files written before a column existed end where it starts; any header that is the current one
 // cut short at or after `notes` parses, with the missing trailing columns read as empty.
@@ -102,6 +109,9 @@ const optionalCsvCoordinate = (limit: number): z.ZodType<number | null, z.ZodTyp
     z.number().min(-limit).max(limit).nullable()
   )
 
+// Missing in files written before the column existed
+const optionalCsvText = z.preprocess((value) => value ?? '', z.string())
+
 const optionalCsvDate = z.preprocess(
   (value) => (value === '' || value === undefined ? null : value),
   z
@@ -132,7 +142,7 @@ export const candidateScoreSchema = z.object({
   psi_seo: optionalCsvScore,
   psi_accessibility: optionalCsvScore,
   notes: z.string(),
-  vertical: z.preprocess((value) => value ?? '', z.string()),
+  vertical: optionalCsvText,
   visual_points: optionalCsvScore,
   static_v2_score: optionalCsvScore,
   copyright_years_behind: optionalCsvCount,
@@ -143,6 +153,8 @@ export const candidateScoreSchema = z.object({
   pitch: optionalCsvBoolean,
   latitude: optionalCsvCoordinate(90),
   longitude: optionalCsvCoordinate(180),
+  platform: optionalCsvText,
+  detected_features: optionalCsvText,
 })
 
 export type CandidateScore = z.infer<typeof candidateScoreSchema>
