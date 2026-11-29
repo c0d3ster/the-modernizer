@@ -129,3 +129,30 @@ Branch: overnight/2026-11-29/r1-05-t16-save-platform-features
 
 - None from the acceptance criteria.
 - `pnpm check-types` still isn't allowed in this session's permissions, so CI is its first typecheck. Full `pnpm test` and `pnpm lint` pass.
+
+## #17 `DiscoveryRunExport` schema and `pnpm push-run <dir>`
+
+Branch: overnight/2026-11-29/r1-06-t17-discovery-run-export
+
+### Decisions
+
+- Schema v1 lives in `packages/schema/src/discovery-run-export.ts`, matching the PRD's "Export payload". `SearchArea` defines all four kinds (`city`, `zips`, `circle`, `boundary` with `type: 'place' | 'zcta'`); `scripts/discover-candidates.ts` now imports `SearchArea` from `@modernizer/schema` instead of declaring its own v1-only union.
+- `candidates.csv` gets `place_id`, `review_count`, `rating` appended last (older files still parse, read as `''`/null). `ContinuingCandidate` gained `rating: number | null`; `continuing-candidates.json` files without it default to null.
+- The CLI never wrote `unreachable.csv`, so push-run had nothing to read for unreachable leads. The CLI now writes it every run, and `UNREACHABLE_CSV_HEADER` gains `vertical` and `rating` (appended; push-run defaults them when missing).
+- `leads.json` (dry run) holds the whole payload, not just the leads array.
+- push-run rejects a `--from-candidates` run folder: its `run-summary.json` has `area: null` and null Places counts, which the schema requires. It also rejects a `candidates.csv` row with no `place_id` (written before the column).
+- `runId` = `<slug(city)>-<slug(state)>-<ranAt.slice(0, 10)>` (UTC date). `screenshotUrl` is null; `pitchThreshold` is `PITCH_THRESHOLD`. Greenfield and unreachable leads have null score/pitch/signals, `notes: ''`, empty platform/features; greenfield `url` is null.
+- Signals map: `visual_points`, `static_v2_score`, `psi_code`, `psi_seo`, `psi_accessibility`, `psi_best_practices`, `psi_performance`.
+- Any 2xx is success; a non-2xx throws with the status and up to 500 chars of the body. A trailing slash on `C0D3STER_URL` is stripped.
+
+### Interfaces
+
+- `@modernizer/schema`: `discoveryRunExportSchema`, `searchAreaSchema`, `leadSchema`, `leadSignalsSchema`, `runCoverageSchema`, `LEAD_KINDS`, `DISCOVERY_RUN_EXPORT_VERSION`; types `DiscoveryRunExport`, `SearchArea`, `Lead`, `LeadKind`, `LeadSignals`, `RunCoverageExport`.
+- `CANDIDATE_SCORE_COLUMNS` + `place_id`, `review_count`, `rating`.
+- `scripts/push-run.ts`: `buildRunExport(dir)`, `buildRunId(city, state, ranAt)`, `pushRun({ dir, dryRun?, env?, fetchImpl? })` (returns a one-line report), `DRY_RUN_FILE`, `RUNS_ENDPOINT`. Root script `pnpm push-run <dir> [--dry-run]` loads `.env`.
+- `CANDIDATES_FILE` constant in `scripts/discover-candidates.ts`.
+
+### Deviations
+
+- None from the acceptance criteria.
+- `pnpm check-types` still isn't allowed in this session's permissions, so CI is its first typecheck. Full `pnpm test` and `pnpm lint` pass.

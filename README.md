@@ -144,11 +144,21 @@ This runs Google Places search (needs `GOOGLE_PLACES_API_KEY`), filters out chai
 - `candidates.csv`: scored businesses, lowest score first, with a `pitch` column and the detected `platform` and `detected_features`
 - `inspections.json`: the full features already on each scored site, keyed by `place_id`
 - `greenfield-leads.csv`: businesses with no website at all (a new build rather than a modernization)
+- `unreachable.csv`: businesses whose homepage couldn't be fetched, so they have no score
 - `continuing-candidates.json`: the scoring input, so `--from-candidates <file>` can re-score without repeating the Places search
 - `run-summary.json`: the run's coverage funnel (found, deduped, filtered, skipped known, scored, unreachable, pitch), each query's result count, and the queries that hit the 60-result cap and need a finer split (`--zips`). The funnel and truncated queries are also printed at the end of the run.
 - `shots/`: the screenshots behind each visual score
 
 Add `--skip-seen <dir...>` to skip candidates an earlier run already found: any `place_id` in those run folders' `continuing-candidates.json`, `greenfield-leads.csv` or `unreachable.csv` is not scored again, and the count shows as skipped known. Add `--no-visual` to skip visual scoring, and `--concurrency <n>` to change how many sites are scored at once (default 4; browser inspections are capped at 2 at a time). PSI runs a full Lighthouse audit per URL, which can take several seconds up to about 60s for a complex page, so a city of 100+ candidates takes a while.
+
+### Send a run to c0d3ster
+
+```bash
+pnpm push-run leads/winchester            # POST to <C0D3STER_URL>/api/discovery/runs
+pnpm push-run leads/winchester --dry-run  # write leads/winchester/leads.json instead
+```
+
+Builds a `DiscoveryRunExport` (`@modernizer/schema`, version 1) from the run folder's scored, greenfield and unreachable leads plus its run summary, validates it, and sends it with the ingest token. Re-pushing a run is safe: its `runId` (`<city>-<state>-<date>`) stays the same. A `--from-candidates` run can't be pushed, since it has no search area or Places counts.
 
 ## Environment
 
@@ -159,6 +169,8 @@ Put keys in `.env` at the repo root; the CLIs load it automatically.
 | `ANTHROPIC_API_KEY` | `--claude`, extraction, visual scoring | Without it, visual scoring is skipped |
 | `PSI_API_KEY` | Candidate scoring | Google Cloud key with the PageSpeed Insights API enabled; free up to 25,000 queries/day |
 | `GOOGLE_PLACES_API_KEY` | `pnpm discover` without `--from-candidates` | Places API (New) |
+| `C0D3STER_URL` | `pnpm push-run` | Base URL of the c0d3ster site, e.g. `https://c0d3ster.com` |
+| `DISCOVERY_INGEST_TOKEN` | `pnpm push-run` | Bearer token c0d3ster's discovery routes accept |
 | `MODERNIZER_CHROMIUM_PATH` | Visual scoring | Only needed when Playwright's expected Chromium build isn't installed; `pnpm --filter @modernizer/discovery exec playwright install chromium` installs it |
 
 ## Packages
@@ -191,6 +203,7 @@ Run from `scripts/` with `node --env-file-if-exists=../.env --import tsx <script
 | Script | What it does |
 |---|---|
 | `discover-candidates.ts` (`pnpm discover`) | Market-discovery pipeline: Places search, filtering, scoring, CSV output |
+| `push-run.ts` (`pnpm push-run <dir>`) | Sends a run folder to c0d3ster as a `DiscoveryRunExport`; `--dry-run` writes `leads.json` |
 | `score-sites.ts` | Inspects and visually scores any list of `name=url` pairs, e.g. reference sites or generated sites served locally. Writes screenshots and scores under `--out` |
 | `eval-visual-score.ts` (`pnpm eval:visual`) | Runs the visual scorer over the hand-rated bench and reports agreement with the hand ratings |
 | `fit-rule-points.ts` | Fits the rubric's point values to the hand ratings from recorded findings (no API calls) |

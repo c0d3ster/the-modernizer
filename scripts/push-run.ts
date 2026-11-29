@@ -1,0 +1,341 @@
+#!/usr/bin/env tsx
+// Hands one discover-candidates run to c0d3ster, per docs/prd/lead-map.md "Contract with c0d3ster":
+// builds a DiscoveryRunExport from the run folder, validates it, and POSTs it to
+// <C0D3STER_URL>/api/discovery/runs. --dry-run writes it to <dir>/leads.json instead.
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { Command } from 'commander'
+import {
+  CSV_LIST_SEPARATOR,
+  DISCOVERY_RUN_EXPORT_VERSION,
+  PITCH_THRESHOLD,
+  detectedProjectFeatureSchema,
+  discoveryRunExportSchema,
+  parseCandidatesCsv,
+  parseCsvRecords,
+  searchAreaSchema,
+} from '@modernizer/schema'
+import type {
+  CandidateScore,
+  DetectedProjectFeature,
+  DiscoveryRunExport,
+  Lead,
+  RunCoverageExport,
+  SearchArea,
+} from '@modernizer/schema'
+import { z } from 'zod'
+
+import {
+  CANDIDATES_FILE,
+  GREENFIELD_LEADS_FILE,
+  INSPECTIONS_FILE,
+  RUN_SUMMARY_FILE,
+  UNREACHABLE_FILE,
+} from './discover-candidates.js'
+
+export const DRY_RUN_FILE = 'leads.json'
+export const RUNS_ENDPOINT = '/api/discovery/runs'
+
+const isNotFound = (err: unknown): boolean => err instanceof Error && 'code' in err && err.code === 'ENOENT'
+
+// null when the file doesn't exist; any other read failure throws
+const readOptional = async (filePath: string): Promise<string | null> => {
+  try {
+    return await readFile(filePath, 'utf-8')
+  } catch (err) {
+    if (isNotFound(err)) return null
+    throw err
+  }
+}
+
+const readRequired = async (filePath: string): Promise<string> => {
+  const text = await readOptional(filePath)
+  if (text === null) throw new Error(`${filePath} is missing`)
+  return text
+}
+
+const parseJson = (text: string, filePath: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch (err) {
+    throw new Error(`${filePath} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Run folder inputs
+// ---------------------------------------------------------------------------
+
+// What discover-candidates writes to run-summary.json. Area and the Places counts are null on a
+// --from-candidates run.
+const runSummaryFileSchema = z.object({
+  city: z.string().nullable(),
+  state: z.string().nullable(),
+  area: searchAreaSchema.nullable(),
+  ranAt: z.string().datetime(),
+  coverage: z.object({
+    foundCount: z.number().nullable(),
+    dedupedCount: z.number().nullable(),
+    filteredCount: z.number().nullable(),
+    skippedKnownCount: z.number(),
+    scoredCount: z.number(),
+    unreachableCount: z.number(),
+    pitchCount: z.number(),
+    truncatedQueries: z.array(z.string()).nullable(),
+  }),
+})
+
+type RunSummaryFile = z.infer<typeof runSummaryFileSchema>
+
+const inspectionsFileSchema = z.record(z.string(), z.array(detectedProjectFeatureSchema))
+
+const emptyToNull = (value: unknown): unknown => (value === '' || value === undefined ? null : value)
+const csvNumber = (min: number, max: number): z.ZodType<number | null, z.ZodTypeDef, unknown> =>
+  z.preprocess((value) => {
+    const cell = emptyToNull(value)
+    return typeof cell === 'string' ? Number(cell) : cell
+  }, z.number().min(min).max(max).nullable())
+
+// Shared columns of greenfield-leads.csv and unreachable.csv. vertical and rating are missing from
+// unreachable files written before they were added.
+const placeRowSchema = z.object({
+  business_name: z.string(),
+  phone: z.string(),
+  address: z.string(),
+  vertical: z.string().default(''),
+  review_count: z.preprocess(Number, z.number().int().nonnegative()),
+  rating: csvNumber(0, 5).default(null),
+  place_id: z.string().min(1),
+  latitude: csvNumber(-90, 90),
+  longitude: csvNumber(-180, 180),
+})
+
+const unreachableRowSchema = placeRowSchema.extend({ url: z.string() })
+
+type PlaceRow = z.infer<typeof placeRowSchema>
+
+// Header-keyed rows of a CSV; null when the file doesn't exist
+const readCsvRows = async <T>(filePath: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T[] | null> => {
+  const text = await readOptional(filePath)
+  if (text === null) return null
+  const [header, ...rows] = parseCsvRecords(text)
+  if (!header) return []
+  return rows.map((cells, index) => {
+    const parsed = schema.safeParse(Object.fromEntries(header.map((column, i) => [column, cells[i]])))
+    if (!parsed.success) throw new Error(`${filePath} row ${index + 2} is invalid: ${parsed.error.message}`)
+    return parsed.data
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Payload
+// ---------------------------------------------------------------------------
+
+const slugify = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
+// "<city-slug>-<state>-<ranAt date>", e.g. "virginia-beach-va-2026-11-21"
+export const buildRunId = (city: string, state: string, ranAt: string): string =>
+  `${slugify(city)}-${slugify(state)}-${ranAt.slice(0, 10)}`
+
+const splitList = (cell: string): string[] =>
+  cell
+    .split(CSV_LIST_SEPARATOR)
+    .map((item) => item.trim())
+    .filter(Boolean)
+
+const scoredLead = (
+  row: CandidateScore,
+  rowNumber: number,
+  inspections: Record<string, DetectedProjectFeature[]>
+): Lead => {
+  if (!row.place_id) {
+    throw new Error(
+      `${CANDIDATES_FILE} row ${rowNumber} has no place_id; files written before the column existed need a re-score`
+    )
+  }
+  return {
+    placeId: row.place_id,
+    name: row.business_name,
+    kind: 'scored',
+    vertical: row.vertical,
+    phone: row.phone,
+    address: row.address,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    url: row.url,
+    reviewCount: row.review_count ?? 0,
+    rating: row.rating,
+    score: row.score,
+    pitch: row.pitch,
+    signals: {
+      visual: row.visual_points,
+      staticV2: row.static_v2_score,
+      code: row.psi_code,
+      seo: row.psi_seo,
+      accessibility: row.psi_accessibility,
+      bestPractices: row.psi_best_practices,
+      performance: row.psi_performance,
+    },
+    notes: row.notes,
+    platform: splitList(row.platform),
+    detectedFeatures: inspections[row.place_id] ?? [],
+    screenshotUrl: null,
+  }
+}
+
+const placeLead = (row: PlaceRow, kind: 'greenfield' | 'unreachable', url: string | null): Lead => ({
+  placeId: row.place_id,
+  name: row.business_name,
+  kind,
+  vertical: row.vertical,
+  phone: row.phone,
+  address: row.address,
+  latitude: row.latitude,
+  longitude: row.longitude,
+  url,
+  reviewCount: row.review_count,
+  rating: row.rating,
+  score: null,
+  pitch: null,
+  signals: null,
+  notes: '',
+  platform: [],
+  detectedFeatures: [],
+  screenshotUrl: null,
+})
+
+interface DiscoveredRun {
+  city: string
+  state: string
+  area: SearchArea
+  coverage: RunCoverageExport
+}
+
+// The payload needs the search area and the Places funnel, which a --from-candidates run doesn't have
+const requireDiscovery = ({ city, state, area, coverage }: RunSummaryFile, filePath: string): DiscoveredRun => {
+  const { foundCount, dedupedCount, filteredCount, truncatedQueries } = coverage
+  if (
+    city === null ||
+    state === null ||
+    area === null ||
+    foundCount === null ||
+    dedupedCount === null ||
+    filteredCount === null ||
+    truncatedQueries === null
+  ) {
+    throw new Error(
+      `${filePath} has no search area or Places counts (a --from-candidates run); push the run that ran discovery`
+    )
+  }
+  return { city, state, area, coverage: { ...coverage, foundCount, dedupedCount, filteredCount, truncatedQueries } }
+}
+
+/** Builds and validates the DiscoveryRunExport for one run folder. */
+export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> => {
+  const summaryPath = path.join(dir, RUN_SUMMARY_FILE)
+  const summary = runSummaryFileSchema.parse(parseJson(await readRequired(summaryPath), summaryPath))
+  const { area, city, state, coverage } = requireDiscovery(summary, summaryPath)
+
+  const inspectionsPath = path.join(dir, INSPECTIONS_FILE)
+  const inspectionsText = await readOptional(inspectionsPath)
+  const inspections = inspectionsText === null ? {} : inspectionsFileSchema.parse(parseJson(inspectionsText, inspectionsPath))
+
+  const scored = parseCandidatesCsv(await readRequired(path.join(dir, CANDIDATES_FILE))).map((row, index) =>
+    scoredLead(row, index + 2, inspections)
+  )
+  const greenfield = (await readCsvRows(path.join(dir, GREENFIELD_LEADS_FILE), placeRowSchema)) ?? []
+  const unreachable = (await readCsvRows(path.join(dir, UNREACHABLE_FILE), unreachableRowSchema)) ?? []
+
+  return discoveryRunExportSchema.parse({
+    version: DISCOVERY_RUN_EXPORT_VERSION,
+    runId: buildRunId(city, state, summary.ranAt),
+    city,
+    state,
+    area,
+    ranAt: summary.ranAt,
+    pitchThreshold: PITCH_THRESHOLD,
+    coverage,
+    leads: [
+      ...scored,
+      ...greenfield.map((row) => placeLead(row, 'greenfield', null)),
+      ...unreachable.map((row) => placeLead(row, 'unreachable', row.url || null)),
+    ],
+  } satisfies DiscoveryRunExport)
+}
+
+// ---------------------------------------------------------------------------
+// Push
+// ---------------------------------------------------------------------------
+
+export interface PushRunOptions {
+  dir: string
+  dryRun?: boolean
+  env?: NodeJS.ProcessEnv
+  fetchImpl?: typeof fetch
+}
+
+/** Builds the run's payload and POSTs it (or writes leads.json on a dry run). Returns a one-line report. */
+export const pushRun = async ({
+  dir,
+  dryRun = false,
+  env = process.env,
+  fetchImpl = fetch,
+}: PushRunOptions): Promise<string> => {
+  const payload = await buildRunExport(dir)
+  const summary = `${payload.runId}: ${payload.leads.length} lead(s)`
+
+  if (dryRun) {
+    const filePath = path.join(dir, DRY_RUN_FILE)
+    await writeFile(filePath, JSON.stringify(payload, null, 2) + '\n', 'utf-8')
+    return `Dry run, nothing sent. ${summary} -> ${filePath}`
+  }
+
+  const baseUrl = env['C0D3STER_URL']
+  const token = env['DISCOVERY_INGEST_TOKEN']
+  if (!baseUrl || !token) {
+    throw new Error('C0D3STER_URL and DISCOVERY_INGEST_TOKEN must be set (repo-root .env), or pass --dry-run')
+  }
+
+  const url = `${baseUrl.replace(/\/+$/, '')}${RUNS_ENDPOINT}`
+  const response = await fetchImpl(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    const body = (await response.text().catch(() => '')).slice(0, 500)
+    throw new Error(`POST ${url} failed with ${response.status}${body ? `: ${body}` : ''}`)
+  }
+  return `Pushed ${summary} -> ${url} (${response.status})`
+}
+
+interface CliOptions {
+  dryRun?: boolean
+}
+
+const program = new Command()
+
+program
+  .name('push-run')
+  .description('Send a discover-candidates run folder to c0d3ster as a DiscoveryRunExport (docs/prd/lead-map.md)')
+  .argument('<dir>', 'Run folder with candidates.csv and run-summary.json')
+  .option('--dry-run', `Write the payload to <dir>/${DRY_RUN_FILE} instead of sending it`)
+  .action(async (dir: string, opts: CliOptions) => {
+    try {
+      process.stdout.write(`${await pushRun({ dir, dryRun: opts.dryRun ?? false })}\n`)
+    } catch (err) {
+      process.stderr.write(`\nError: ${err instanceof Error ? err.message : String(err)}\n`)
+      process.exit(1)
+    }
+  })
+
+// Only parse argv when run directly, so tests can import the functions above
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  program.parse()
+}
