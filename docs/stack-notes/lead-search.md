@@ -24,3 +24,29 @@ Branch: overnight/2026-11-29/r1-01-t12-add-ci
 - The "green on its own PR and on the main push after merge" check can only be confirmed once Actions runs. That is the NEEDS HUMAN step.
 - Locally verified `pnpm lint` (14/14) and `pnpm test` (9/9, uncached). `pnpm check-types` isn't allowed in this session's permissions, so CI will be its first run on this branch. The change adds no TypeScript.
 - Locally the API keys aren't exported to the shell and turbo filters env, but Chromium is installed here, so the inspect-site skip path was checked by reading the code, not by running it.
+
+## #13 Split Places queries by ZIP
+
+Branch: overnight/2026-11-29/r1-02-t13-split-places-queries-by-zip
+
+### Decisions
+
+- `DiscoveryConfig.zips?: string[]`. When set, `runDiscovery` runs one query per business type per ZIP (types outer, ZIPs inner); when unset or empty, one city-wide query per type, as before.
+- `buildPlacesQuery(type, config, zip?)` puts the ZIP in the city's slot: `plumber 23451 VA`. `city`/`state` still label every output row.
+- `parseZips(value)` trims, rejects anything not `^\d{5}$` (listing every bad value), and drops repeats. The CLI calls it for `--zips`.
+- `fetchAllPagesForQuery` stops on a page with no results even when it carries a `nextPageToken`.
+- Cross-ZIP dedupe reuses `dedupeByPlaceId` (first query wins, so the vertical is the first type that found it).
+- Request count: `PlacesFetchOptions.onRequest` fires once per Text Search request; `runDiscovery` counts it and returns `placesRequests`, and the CLI prints `Places requests: <n>`.
+
+### Interfaces
+
+- `parseZips(value: string): string[]` (new export).
+- `DiscoveryConfig.zips?: string[]`, `PlacesFetchOptions.onRequest?: () => void`, `DiscoveryResult.placesRequests: number`.
+- `buildPlacesQuery` gained an optional third `zip` argument.
+- CLI: `--zips <zips>`.
+
+### Deviations
+
+- None from the acceptance criteria.
+- `pnpm check-types` isn't allowed in this session's permissions, so CI is its first run here.
+- Turbo's `test` inputs are `src/**`, but `@modernizer/scripts` keeps its tests at the package root, so `pnpm test` from the repo root replays a stale cached result for that package. Ran `pnpm test` inside `scripts/` instead (47/47). Logged as a Discovered item in the PR body.
