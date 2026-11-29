@@ -102,3 +102,30 @@ Branch: overnight/2026-11-29/r1-04-t15-skip-known-leads
 
 - None from the acceptance criteria.
 - `pnpm check-types` still isn't allowed in this session's permissions, so CI is its first typecheck. Full `pnpm test` and `pnpm lint` pass (scripts 60/60).
+
+## #16 Save platform and site features per lead
+
+Branch: overnight/2026-11-29/r1-05-t16-save-platform-features
+
+### Decisions
+
+- `VisualOutcome` is now `{ points: number | null, costUsd, platform: string[], detectedFeatures: DetectedProjectFeature[] }`. The scorer returns null only when the site couldn't be inspected (blocked, or `inspectSite` threw); no screenshots, unassessable, or a `scoreSiteVisually` error give `points: null` with platform and features kept. A blocked page returns null because its features are the bot check's.
+- Platform from the inspection is the union of every viewport's `features.platform`, first-seen order.
+- The platform list moved to `PLATFORM_PATTERNS` in `packages/discovery/src/inspect/platforms.ts` as `[name, pattern source]` pairs. `detectFeatures` takes it as its `page.evaluate` argument (RegExps can't cross into the page), and `detectPlatforms(html)` runs the same list on static HTML. One list, no drift.
+- `ScoredCandidate` gets `platform` and `detectedFeatures`. `platform` uses the inspection's when non-empty, else `detectPlatforms(homepage.html)` (covers `--no-visual`, no `ANTHROPIC_API_KEY`, and a failed inspection). `detectedFeatures` is `[]` without an inspection.
+- `notes` says `visual: unavailable` whenever `points` is null, as before.
+- CSV cells: platform names and feature labels joined by `CSV_LIST_SEPARATOR` (`'; '`, exported from `@modernizer/schema`). Schema parses both as strings, `''` when missing.
+- `inspections.json` is `{ [placeId]: DetectedProjectFeature[] }` for every ranked candidate (empty arrays included), written next to `candidates.csv` every run.
+
+### Interfaces
+
+- `PLATFORM_PATTERNS`, `detectPlatforms(html)` exported from `@modernizer/discovery`.
+- `VisualOutcome` new shape (above); `ScoredCandidate.platform`, `ScoredCandidate.detectedFeatures`.
+- `CANDIDATE_SCORE_COLUMNS` + `platform`, `detected_features`; `CSV_LIST_SEPARATOR`.
+- `inspectionsToJson(candidates)`, `writeInspectionsJson(candidates, path)`, `INSPECTIONS_FILE` in `scripts/discover-candidates.ts`.
+- PRD `Lead` has `platform: string[]` and `detectedFeatures: DetectedProjectFeature[]` for #17.
+
+### Deviations
+
+- None from the acceptance criteria.
+- `pnpm check-types` still isn't allowed in this session's permissions, so CI is its first typecheck. Full `pnpm test` and `pnpm lint` pass.
