@@ -1,15 +1,20 @@
 import type { Browser } from 'playwright'
+import type { DetectedProjectFeature, SiteInspection } from '@modernizer/schema'
 import { inspectSite, launchInspectionBrowser } from '../inspect/inspect-site.js'
 import { scoreSiteVisually, visualScoreInputFromInspection } from './visual-score.js'
 import type { VisualScoreOptions } from './visual-score.js'
 
 export interface VisualOutcome {
-  points: number
+  // null when the site was inspected but couldn't be scored: no screenshots, unassessable, or a scoring error
+  points: number | null
   costUsd: number
+  // Detected in the browser inspection, kept whether or not the score came back
+  platform: string[]
+  detectedFeatures: DetectedProjectFeature[]
 }
 
 export interface VisualScorer {
-  // null when the site can't be judged: blocked, no screenshots, unassessable, or an error
+  // null when the site couldn't be inspected at all: blocked, or the inspection threw
   score: (url: string, slug: string) => Promise<VisualOutcome | null>
   close: () => Promise<void>
   // Running total of model spend, for the end-of-run summary
@@ -23,6 +28,9 @@ export interface VisualScorerOptions {
   scoreOptions?: VisualScoreOptions
   onError?: (url: string, message: string) => void
 }
+
+// Every viewport's platforms, deduped in first-seen order
+const inspectedPlatforms = ({ views }: SiteInspection): string[] => [...new Set(views.flatMap((v) => v.features?.platform ?? []))]
 
 /**
  * Inspects and scores sites in a batch with one shared headless browser, launched on first use.
@@ -47,21 +55,33 @@ export const createVisualScorer = ({ screenshotDir, concurrency = 2, scoreOption
     if (next) next()
     else active--
   }
+  const reportError = (url: string, err: unknown): void =>
+    onError?.(url, (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? '')
+
+  const scoreInspection = async (url: string, inspection: SiteInspection): Promise<VisualOutcome> => {
+    const unscored: VisualOutcome = { points: null, costUsd: 0, platform: inspectedPlatforms(inspection), detectedFeatures: inspection.projectFeatures }
+    const input = visualScoreInputFromInspection(inspection)
+    if (!input.images.length) return unscored
+    try {
+      const { score: visual, usage } = await scoreSiteVisually(input, scoreOptions)
+      spent += usage.estimatedCostUsd
+      return { ...unscored, points: visual.unassessable ? null : visual.points, costUsd: usage.estimatedCostUsd }
+    } catch (err) {
+      reportError(url, err)
+      return unscored
+    }
+  }
 
   const score = async (url: string, slug: string): Promise<VisualOutcome | null> => {
     await acquire()
     try {
       browser ??= launchInspectionBrowser()
       const inspection = await inspectSite(url, { browser: await browser, screenshotDir, slug })
+      // A block page's features are the bot check's, not the site's
       if (inspection.blocked) return null
-      const input = visualScoreInputFromInspection(inspection)
-      if (!input.images.length) return null
-      const { score: visual, usage } = await scoreSiteVisually(input, scoreOptions)
-      spent += usage.estimatedCostUsd
-      if (visual.unassessable || visual.points === null) return null
-      return { points: visual.points, costUsd: usage.estimatedCostUsd }
+      return await scoreInspection(url, inspection)
     } catch (err) {
-      onError?.(url, (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? '')
+      reportError(url, err)
       return null
     } finally {
       release()
