@@ -112,19 +112,37 @@ export const isKnownChain = (name: string): boolean => {
 }
 
 export interface DiscoveryConfig {
+  // city and state label every output row, even when the queries are split by ZIP
   city: string
   state: string
   businessTypes: string[]
+  // One query per business type per ZIP; omitted = one city-wide query per type
+  zips?: string[]
 }
 
 export const buildPlacesQuery = (
   businessType: string,
-  config: Pick<DiscoveryConfig, 'city' | 'state'>
-): string => `${businessType} ${config.city} ${config.state}`
+  config: Pick<DiscoveryConfig, 'city' | 'state'>,
+  zip?: string
+): string => `${businessType} ${zip ?? config.city} ${config.state}`
+
+const ZIP_PATTERN = /^\d{5}$/
+
+// Parses the comma-separated --zips value, rejecting anything that isn't a 5-digit ZIP.
+export const parseZips = (value: string): string[] => {
+  const zips = value.split(',').map((zip) => zip.trim())
+  const invalid = zips.filter((zip) => !ZIP_PATTERN.test(zip))
+  if (invalid.length) {
+    throw new Error(`--zips must be comma-separated 5-digit ZIPs, got: ${invalid.map((zip) => `"${zip}"`).join(', ')}`)
+  }
+  return [...new Set(zips)]
+}
 
 export interface PlacesFetchOptions {
   apiKey?: string
   fetchImpl?: typeof fetch
+  // Called once per Places request, for the request count
+  onRequest?: () => void
 }
 
 // Untrusted external API boundary — validated rather than cast, matching psi-score.ts's
@@ -176,10 +194,11 @@ const mapTextSearchPlace = (
 const fetchTextSearchPage = async (
   query: string,
   pageToken: string | undefined,
-  { apiKey, fetchImpl = fetch }: PlacesFetchOptions
+  { apiKey, fetchImpl = fetch, onRequest }: PlacesFetchOptions
 ): Promise<{ results: RawPlaceResult[]; nextPageToken: string | null }> => {
   if (!apiKey) throw new Error('GOOGLE_PLACES_API_KEY is not set')
 
+  onRequest?.()
   // textQuery is re-sent with every page; Google requires the same query params as the
   // request that issued the token.
   const response = await fetchImpl(PLACES_TEXT_SEARCH_ENDPOINT, {
@@ -211,7 +230,8 @@ const fetchTextSearchPage = async (
 }
 
 // Requests up to MAX_PAGES_PER_QUERY pages (60 results) for a single query, rate-limited
-// with a small delay between pages.
+// with a small delay between pages. An empty page ends paging even if it carries a token,
+// so a narrow (e.g. per-ZIP) query doesn't pay for pages that can't hold results.
 export const fetchAllPagesForQuery = async (
   query: string,
   options: PlacesFetchOptions
@@ -224,7 +244,7 @@ export const fetchAllPagesForQuery = async (
     await textSearchRateLimit()
     const page = await fetchTextSearchPage(query, pageToken, options)
     allResults.push(...page.results)
-    pageToken = page.nextPageToken ?? undefined
+    pageToken = page.results.length ? (page.nextPageToken ?? undefined) : undefined
     pagesFetched += 1
   } while (pageToken && pagesFetched < MAX_PAGES_PER_QUERY)
 
@@ -310,6 +330,8 @@ export interface GreenfieldLead {
 export interface DiscoveryResult {
   continuing: ContinuingCandidate[]
   greenfield: GreenfieldLead[]
+  // Places Text Search requests made (each one is billed)
+  placesRequests: number
 }
 
 export const runDiscovery = async (
@@ -322,22 +344,34 @@ export const runDiscovery = async (
       'GOOGLE_PLACES_API_KEY is not set. Set it in the environment to run discovery against the live Places API (New).'
     )
   }
-  const fetchOptions: PlacesFetchOptions = { ...options, apiKey }
+  let placesRequests = 0
+  const fetchOptions: PlacesFetchOptions = {
+    ...options,
+    apiKey,
+    onRequest: () => {
+      placesRequests += 1
+      options.onRequest?.()
+    },
+  }
 
   const allRaw: RawPlaceResultWithVertical[] = []
+  const areas: (string | undefined)[] = config.zips?.length ? config.zips : [undefined]
 
   for (const businessType of config.businessTypes) {
-    const query = buildPlacesQuery(businessType, config)
-    try {
-      const results = await fetchAllPagesForQuery(query, fetchOptions)
-      allRaw.push(...results.map((result) => ({ ...result, vertical: businessType })))
-    } catch (err) {
-      process.stderr.write(
-        `Skipping query "${query}": ${err instanceof Error ? err.message : String(err)}\n`
-      )
+    for (const zip of areas) {
+      const query = buildPlacesQuery(businessType, config, zip)
+      try {
+        const results = await fetchAllPagesForQuery(query, fetchOptions)
+        allRaw.push(...results.map((result) => ({ ...result, vertical: businessType })))
+      } catch (err) {
+        process.stderr.write(
+          `Skipping query "${query}": ${err instanceof Error ? err.message : String(err)}\n`
+        )
+      }
     }
   }
 
+  // Neighboring ZIPs overlap, so the same place can come back from several queries
   const { continuing: continuingRaw, greenfield: greenfieldRaw } = routeStage2(
     dedupeByPlaceId(allRaw)
   )
@@ -374,7 +408,7 @@ export const runDiscovery = async (
     })
   )
 
-  return { continuing, greenfield }
+  return { continuing, greenfield, placesRequests }
 }
 
 const csvEscape = (value: string | number | boolean): string => {
@@ -752,6 +786,7 @@ interface CliOptions {
   city?: string
   state?: string
   types?: string
+  zips?: string
   outDir: string
   fromCandidates?: string
   concurrency: string
@@ -769,6 +804,10 @@ program
   .option('--city <city>', 'City to search (required unless --from-candidates)')
   .option('--state <state>', 'State to search, e.g. TX (required unless --from-candidates)')
   .option('--types <types>', "Comma-separated business types (default: the doc's target verticals)")
+  .option(
+    '--zips <zips>',
+    'Comma-separated 5-digit ZIPs; runs one query per business type per ZIP (--city/--state still label the rows)'
+  )
   .option('--out-dir <dir>', 'Directory to write output files to', '.')
   .option(
     '--from-candidates <path>',
@@ -792,9 +831,11 @@ const loadCandidates = async (
     businessTypes: opts.types
       ? opts.types.split(',').map((type) => type.trim())
       : DEFAULT_BUSINESS_TYPES,
+    ...(opts.zips ? { zips: parseZips(opts.zips) } : {}),
   }
 
-  const { continuing, greenfield } = await runDiscovery(config)
+  const { continuing, greenfield, placesRequests } = await runDiscovery(config)
+  process.stdout.write(`Places requests: ${placesRequests}\n`)
 
   const greenfieldPath = path.join(opts.outDir, 'greenfield-leads.csv')
   await writeGreenfieldCsv(greenfield, greenfieldPath)

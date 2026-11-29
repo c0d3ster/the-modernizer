@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 
 import {
   buildPlacesQuery,
@@ -15,6 +16,7 @@ import {
   toWaybackLookupUrl,
   dedupeByPlaceId,
   fetchAllPagesForQuery,
+  parseZips,
   greenfieldLeadsToCsv,
   isKnownChain,
   routeStage2,
@@ -47,10 +49,31 @@ const textSearchPage = (
   ...(nextPageToken ? { nextPageToken } : {}),
 })
 
+const textQueryOf = (init: RequestInit): string =>
+  z.object({ textQuery: z.string() }).parse(JSON.parse(String(init.body))).textQuery
+
 describe('buildPlacesQuery', () => {
   it('formats business type, city, and state into a query string', () => {
     expect(buildPlacesQuery('plumber', { city: 'Austin', state: 'TX' })).toBe(
       'plumber Austin TX'
+    )
+  })
+
+  it('puts the ZIP in place of the city when one is given', () => {
+    expect(buildPlacesQuery('plumber', { city: 'Virginia Beach', state: 'VA' }, '23451')).toBe(
+      'plumber 23451 VA'
+    )
+  })
+})
+
+describe('parseZips', () => {
+  it('splits, trims, and drops repeated ZIPs', () => {
+    expect(parseZips('23451, 23452,23451')).toEqual(['23451', '23452'])
+  })
+
+  it('rejects anything that is not exactly 5 digits', () => {
+    expect(() => parseZips('23451,2345,234520,abcde,')).toThrow(
+      '--zips must be comma-separated 5-digit ZIPs, got: "2345", "234520", "abcde", ""'
     )
   })
 })
@@ -252,6 +275,25 @@ describe('fetchAllPagesForQuery', () => {
     })
     expect(results).toEqual([])
   })
+
+  it('stops paging on an empty page even when it carries a next page token', async () => {
+    const pages = [
+      textSearchPage([{ id: 'p1', name: 'One Co' }], 'tok-2'),
+      textSearchPage([], 'tok-3'),
+    ]
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => pages.shift() ?? textSearchPage([{ id: 'unexpected', name: 'Extra Co' }]),
+    })) as unknown as typeof fetch
+
+    const results = await fetchAllPagesForQuery('plumber 23451 VA', {
+      apiKey: 'test-key',
+      fetchImpl,
+    })
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(results.map((result) => result.placeId)).toEqual(['p1'])
+  }, 10000)
 })
 
 describe('runDiscovery', () => {
@@ -267,7 +309,7 @@ describe('runDiscovery', () => {
   })
 
   it('dedups, filters, and maps phone/address from the single Text Search call', async () => {
-    const fetchMock = vi.fn(async () => ({
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => ({
       ok: true,
       json: async () =>
         textSearchPage([
@@ -305,10 +347,17 @@ describe('runDiscovery', () => {
     }))
     const fetchImpl = fetchMock as unknown as typeof fetch
 
-    const { continuing, greenfield } = await runDiscovery(
+    const { continuing, greenfield, placesRequests } = await runDiscovery(
       { city: 'Austin', state: 'TX', businessTypes: ['plumber'] },
       { apiKey: 'test-key', fetchImpl }
     )
+
+    // Without zips: one city-wide query per business type, as before
+    expect(placesRequests).toBe(1)
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1].body))).toEqual({
+      textQuery: 'plumber Austin TX',
+      pageSize: 20,
+    })
 
     expect(continuing).toEqual([
       {
@@ -345,6 +394,50 @@ describe('runDiscovery', () => {
     // One query, one page, no follow-up enrichment calls.
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it('runs one query per business type per ZIP and keeps a place found by two ZIPs once', async () => {
+    const shared = {
+      id: 'shared-1',
+      name: 'Border Plumbing',
+      nationalPhoneNumber: '(757) 555-0100',
+      formattedAddress: '1 Line Rd',
+    }
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const textQuery = textQueryOf(init)
+      // Both plumber ZIP queries return the shared place, plus one place of their own
+      const places = textQuery.startsWith('plumber')
+        ? [shared, { id: `own-${textQuery}`, name: `Own ${textQuery}` }]
+        : []
+      return { ok: true, json: async () => textSearchPage(places) }
+    })
+    const fetchImpl = fetchMock as unknown as typeof fetch
+
+    const { greenfield, placesRequests } = await runDiscovery(
+      {
+        city: 'Virginia Beach',
+        state: 'VA',
+        businessTypes: ['plumber', 'dentist'],
+        zips: ['23451', '23452'],
+      },
+      { apiKey: 'test-key', fetchImpl }
+    )
+
+    expect(fetchMock.mock.calls.map(([, init]) => textQueryOf(init))).toEqual([
+      'plumber 23451 VA',
+      'plumber 23452 VA',
+      'dentist 23451 VA',
+      'dentist 23452 VA',
+    ])
+    expect(placesRequests).toBe(4)
+
+    expect(greenfield.map((lead) => lead.placeId)).toEqual([
+      'shared-1',
+      'own-plumber 23451 VA',
+      'own-plumber 23452 VA',
+    ])
+    // Rows are labeled with --city/--state, not the ZIP
+    expect(greenfield[0]).toMatchObject({ city: 'Virginia Beach', state: 'VA', vertical: 'plumber' })
+  }, 10000)
 })
 
 const fetchResult = (
