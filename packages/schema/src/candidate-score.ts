@@ -149,7 +149,7 @@ export type CandidateScore = z.infer<typeof candidateScoreSchema>
 
 // RFC 4180 subset: comma-separated, double-quoted cells with "" escapes, cells may
 // contain commas and newlines. Matches what the pipeline's CSV writer emits.
-const parseCsvRecords = (csv: string): string[][] => {
+export const parseCsvRecords = (csv: string): string[][] => {
   const records: string[][] = []
   let record: string[] = []
   let cell = ''

@@ -9,7 +9,7 @@
 // Stage 4: PageSpeed Insights categories and build-quality audits when PSI_API_KEY is set, plus
 // the visual score (headless browser screenshots judged by Claude) when ANTHROPIC_API_KEY is set.
 // Stage 5: rank by the composite score ascending and write candidates.csv.
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -35,7 +35,7 @@ import type {
   StaticV2Result,
   VisualOutcome,
 } from '@modernizer/discovery'
-import { CANDIDATE_SCORE_COLUMNS } from '@modernizer/schema'
+import { CANDIDATE_SCORE_COLUMNS, parseCsvRecords } from '@modernizer/schema'
 import { z } from 'zod'
 
 const PLACES_TEXT_SEARCH_ENDPOINT = 'https://places.googleapis.com/v1/places:searchText'
@@ -828,16 +828,23 @@ export interface RunSummaryInput {
   discovery?: { config: DiscoveryConfig; result: DiscoveryResult }
   // Labels city/state when there is no discovery config
   candidates: ContinuingCandidate[]
+  // Dropped by the known-lead filters before scoring; default 0
+  skippedKnownCount?: number
   scoring: ScoringResult
   ranAt: Date
 }
 
 export const RUN_SUMMARY_FILE = 'run-summary.json'
 
-export const buildRunSummary = ({ discovery, candidates, scoring, ranAt }: RunSummaryInput): RunSummary => {
+export const buildRunSummary = ({
+  discovery,
+  candidates,
+  skippedKnownCount = 0,
+  scoring,
+  ranAt,
+}: RunSummaryInput): RunSummary => {
   const scoringCounts = {
-    // Until known-lead skipping lands
-    skippedKnownCount: 0,
+    skippedKnownCount,
     scoredCount: scoring.ranked.length,
     unreachableCount: scoring.unreachable.length,
     pitchCount: scoring.ranked.filter((candidate) => candidate.pitch).length,
@@ -921,6 +928,87 @@ export const readContinuingCandidates = async (
   return ContinuingCandidatesFileSchema.parse(json)
 }
 
+// ---------------------------------------------------------------------------
+// Known-lead skipping per docs/prd/lead-map.md "Known leads"
+// ---------------------------------------------------------------------------
+
+// Returns the place_ids among `placeIds` to skip. Batch-shaped and async so the c0d3ster
+// known-leads lookup can run as another filter next to the local --skip-seen one.
+export type KnownLeadFilter = (placeIds: string[]) => Promise<Set<string>>
+
+export const CONTINUING_CANDIDATES_FILE = 'continuing-candidates.json'
+export const GREENFIELD_LEADS_FILE = 'greenfield-leads.csv'
+export const UNREACHABLE_FILE = 'unreachable.csv'
+
+const isNotFound = (err: unknown): boolean => err instanceof Error && 'code' in err && err.code === 'ENOENT'
+
+// null when the file doesn't exist; any other read or parse failure throws
+const readIfPresent = async (filePath: string, read: (filePath: string) => Promise<string[]>): Promise<string[] | null> => {
+  try {
+    return await read(filePath)
+  } catch (err) {
+    if (isNotFound(err)) return null
+    throw err
+  }
+}
+
+const readCsvPlaceIds = async (filePath: string): Promise<string[]> => {
+  const [header, ...rows] = parseCsvRecords(await readFile(filePath, 'utf-8'))
+  const column = header?.indexOf('place_id') ?? -1
+  if (column === -1) throw new Error(`${filePath} has no place_id column`)
+  return rows.flatMap((cells) => {
+    const placeId = cells[column]
+    return placeId ? [placeId] : []
+  })
+}
+
+const readJsonPlaceIds = async (filePath: string): Promise<string[]> =>
+  (await readContinuingCandidates(filePath)).map(({ placeId }) => placeId)
+
+// Every place_id in the given run folders' outputs. A folder that is missing, or holds
+// none of the three output files, is an error rather than a silent no-op.
+export const loadSeenPlaceIds = async (dirs: string[]): Promise<Set<string>> => {
+  const seen = new Set<string>()
+  for (const dir of dirs) {
+    const dirStat = await stat(dir).catch(() => null)
+    if (!dirStat?.isDirectory()) throw new Error(`--skip-seen: ${dir} is not a directory`)
+
+    const found = await Promise.all([
+      readIfPresent(path.join(dir, CONTINUING_CANDIDATES_FILE), readJsonPlaceIds),
+      readIfPresent(path.join(dir, GREENFIELD_LEADS_FILE), readCsvPlaceIds),
+      readIfPresent(path.join(dir, UNREACHABLE_FILE), readCsvPlaceIds),
+    ])
+    if (found.every((placeIds) => placeIds === null)) {
+      throw new Error(
+        `--skip-seen: ${dir} has none of ${CONTINUING_CANDIDATES_FILE}, ${GREENFIELD_LEADS_FILE}, ${UNREACHABLE_FILE}`
+      )
+    }
+    for (const placeId of found.flatMap((placeIds) => placeIds ?? [])) seen.add(placeId)
+  }
+  return seen
+}
+
+export const createSeenLeadFilter = async (dirs: string[]): Promise<KnownLeadFilter> => {
+  const seen = await loadSeenPlaceIds(dirs)
+  return async (placeIds) => new Set(placeIds.filter((placeId) => seen.has(placeId)))
+}
+
+export interface KnownLeadSkip {
+  candidates: ContinuingCandidate[]
+  skippedKnownCount: number
+}
+
+// Drops every candidate any filter flags as known
+export const skipKnownLeads = async (
+  candidates: ContinuingCandidate[],
+  filters: KnownLeadFilter[]
+): Promise<KnownLeadSkip> => {
+  const placeIds = candidates.map(({ placeId }) => placeId)
+  const known = await Promise.all(filters.map((filter) => filter(placeIds)))
+  const kept = candidates.filter(({ placeId }) => !known.some((skip) => skip.has(placeId)))
+  return { candidates: kept, skippedKnownCount: candidates.length - kept.length }
+}
+
 interface CliOptions {
   city?: string
   state?: string
@@ -928,6 +1016,7 @@ interface CliOptions {
   zips?: string
   outDir: string
   fromCandidates?: string
+  skipSeen?: string[]
   concurrency: string
   // commander turns --no-visual into visual: false
   visual: boolean
@@ -951,6 +1040,10 @@ program
   .option(
     '--from-candidates <path>',
     'Skip Stages 1-2 and score a continuing-candidates.json from a previous run (no Places API cost)'
+  )
+  .option(
+    '--skip-seen <dirs...>',
+    `Earlier run folders; candidates whose place_id is in their ${CONTINUING_CANDIDATES_FILE}, ${GREENFIELD_LEADS_FILE} or ${UNREACHABLE_FILE} are not scored again`
   )
   .option('--concurrency <n>', 'Candidates scored in parallel', String(DEFAULT_SCORING_CONCURRENCY))
   .option('--no-visual', 'Skip the visual score (no browser, no Claude cost); the composite uses the other signals')
@@ -982,12 +1075,12 @@ const loadCandidates = async (
   const { continuing, greenfield, placesRequests } = result
   process.stdout.write(`Places requests: ${placesRequests}\n`)
 
-  const greenfieldPath = path.join(opts.outDir, 'greenfield-leads.csv')
+  const greenfieldPath = path.join(opts.outDir, GREENFIELD_LEADS_FILE)
   await writeGreenfieldCsv(greenfield, greenfieldPath)
 
   // Stage 2 -> 3 handoff file, so scoring can be re-run with --from-candidates without
   // repeating the Places API cost.
-  const continuingPath = path.join(opts.outDir, 'continuing-candidates.json')
+  const continuingPath = path.join(opts.outDir, CONTINUING_CANDIDATES_FILE)
   await writeFile(continuingPath, JSON.stringify(continuing, null, 2), 'utf-8')
 
   process.stdout.write(
@@ -1006,7 +1099,12 @@ program.action(async (opts: CliOptions) => {
 
     await mkdir(opts.outDir, { recursive: true })
     const ranAt = new Date()
+    // Read before loadCandidates, which may overwrite a seen folder's files, and so a bad
+    // folder fails before any Places cost. M5 adds the c0d3ster lookup to this list.
+    const knownLeadFilters = opts.skipSeen?.length ? [await createSeenLeadFilter(opts.skipSeen)] : []
     const { candidates, discovery } = await loadCandidates(opts)
+    const { candidates: toScore, skippedKnownCount } = await skipKnownLeads(candidates, knownLeadFilters)
+    if (knownLeadFilters.length) process.stdout.write(`Skipped ${skippedKnownCount} known lead(s)\n`)
 
     if (!process.env['PSI_API_KEY']) {
       process.stderr.write('PSI_API_KEY is not set: the composite will leave out the PSI signals.\n')
@@ -1022,7 +1120,7 @@ program.action(async (opts: CliOptions) => {
         })
       : null
 
-    const scoring = await scoreCandidates(candidates, {
+    const scoring = await scoreCandidates(toScore, {
       concurrency,
       ...(visualScorer && { scoreVisual: visualScorer.score }),
       onProgress: ({ candidate, completed, total, scored }) => {
@@ -1043,7 +1141,7 @@ program.action(async (opts: CliOptions) => {
         '\n'
     )
 
-    const summary = buildRunSummary({ ...(discovery && { discovery }), candidates, scoring, ranAt })
+    const summary = buildRunSummary({ ...(discovery && { discovery }), candidates, skippedKnownCount, scoring, ranAt })
     const summaryPath = await writeRunSummary(summary, opts.outDir)
     process.stdout.write(formatRunFunnel(summary) + `Run summary -> ${summaryPath}\n`)
   } catch (err) {

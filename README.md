@@ -144,10 +144,10 @@ This runs Google Places search (needs `GOOGLE_PLACES_API_KEY`), filters out chai
 - `candidates.csv`: scored businesses, lowest score first, with a `pitch` column
 - `greenfield-leads.csv`: businesses with no website at all (a new build rather than a modernization)
 - `continuing-candidates.json`: the scoring input, so `--from-candidates <file>` can re-score without repeating the Places search
-- `run-summary.json`: the run's coverage funnel (found, deduped, filtered, scored, unreachable, pitch), each query's result count, and the queries that hit the 60-result cap and need a finer split (`--zips`). The funnel and truncated queries are also printed at the end of the run.
+- `run-summary.json`: the run's coverage funnel (found, deduped, filtered, skipped known, scored, unreachable, pitch), each query's result count, and the queries that hit the 60-result cap and need a finer split (`--zips`). The funnel and truncated queries are also printed at the end of the run.
 - `shots/`: the screenshots behind each visual score
 
-Add `--no-visual` to skip visual scoring, and `--concurrency <n>` to change how many sites are scored at once (default 4; browser inspections are capped at 2 at a time). PSI runs a full Lighthouse audit per URL, which can take several seconds up to about 60s for a complex page, so a city of 100+ candidates takes a while.
+Add `--skip-seen <dir...>` to skip candidates an earlier run already found: any `place_id` in those run folders' `continuing-candidates.json`, `greenfield-leads.csv` or `unreachable.csv` is not scored again, and the count shows as skipped known. Add `--no-visual` to skip visual scoring, and `--concurrency <n>` to change how many sites are scored at once (default 4; browser inspections are capped at 2 at a time). PSI runs a full Lighthouse audit per URL, which can take several seconds up to about 60s for a complex page, so a city of 100+ candidates takes a while.
 
 ## Environment
 
