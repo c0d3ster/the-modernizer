@@ -90,6 +90,7 @@ describe('inspectSite', { timeout: 60_000 }, () => {
   it('does not count a WooCommerce plugin without a store as e-commerce', async (ctx) => {
     if (!browser) return ctx.skip()
     const result = await inspect('/woo-plugin', ['desktop'])
+    expect(desktopView(result)?.features?.platform).toEqual(['WordPress'])
     expect(desktopView(result)?.features?.ordering).toBeNull()
     expect(result.projectFeatures.map((f) => f.feature)).not.toContain('ecommerce_platform_integration')
   })

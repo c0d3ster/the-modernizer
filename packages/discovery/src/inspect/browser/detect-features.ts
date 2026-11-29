@@ -7,8 +7,9 @@ type Vendor = readonly [name: string, pattern: RegExp]
  * and no references to module scope. Everything is a heuristic; vendor names are matched on real
  * links, scripts and iframes rather than page text, because stray mentions (a CSS class named
  * "opentable-style-dark", an award "from Opencare") caused false positives on real sites.
+ * Platform patterns come in as an argument (PLATFORM_PATTERNS) so the static HTML check shares them.
  */
-export const detectFeatures = (): PageFeatures => {
+export const detectFeatures = (platformPatterns: ReadonlyArray<readonly [string, string]>): PageFeatures => {
   const vh = window.innerHeight
   const vw = window.innerWidth
   const html = document.documentElement.outerHTML
@@ -91,13 +92,7 @@ export const detectFeatures = (): PageFeatures => {
     ['Facebook', /facebook\.com\//i], ['Instagram', /instagram\.com\//i], ['YouTube', /youtube\.com\//i], ['TikTok', /tiktok\.com\//i],
     ['LinkedIn', /linkedin\.com\//i], ['X', /\/\/(www\.)?(twitter|x)\.com\//i], ['Yelp', /yelp\.com\/biz/i],
   ]
-  const PLATFORMS: readonly Vendor[] = [
-    ['WordPress', /wp-content|wp-includes/i], ['Wix', /static\.wixstatic\.com|wix-warmup/i], ['Squarespace', /static1\.squarespace|squarespace-cdn/i],
-    ['GoDaddy Website Builder', /img1\.wsimg\.com/i], ['Weebly', /weebly|editmysite/i], ['Duda', /irp\.cdn-website\.com|multiscreensite/i], ['Webflow', /data-wf-site/i],
-    ['Shopify', /cdn\.shopify\.com/i], ['Next.js', /_next\/static/i], ['Elementor', /elementor/i], ['Divi', /et_pb_|\/themes\/divi/i],
-    ['Avada', /\/themes\/avada|fusion-builder/i], ['WPBakery', /vc_row|wpbakery/i], ['ProSites', /prosites/i], ['Officite', /officite/i],
-    ['Sesame', /sesamecommunications/i], ['PBHS', /pbhs/i],
-  ]
+  const PLATFORMS: readonly Vendor[] = platformPatterns.map(([name, pattern]): Vendor => [name, new RegExp(pattern, 'i')])
 
   const host = location.hostname.replace(/^www\./, '')
   const allLinks = [...document.querySelectorAll('a[href]')].flatMap((a) => (a instanceof HTMLAnchorElement ? [a.href] : []))
