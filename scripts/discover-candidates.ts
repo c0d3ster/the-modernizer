@@ -229,26 +229,33 @@ const fetchTextSearchPage = async (
   }
 }
 
+export interface QueryPages {
+  results: RawPlaceResult[]
+  // A next page token remained after the last allowed page: the query has more results
+  // than it returned and needs a finer split
+  truncated: boolean
+}
+
 // Requests up to MAX_PAGES_PER_QUERY pages (60 results) for a single query, rate-limited
 // with a small delay between pages. An empty page ends paging even if it carries a token,
 // so a narrow (e.g. per-ZIP) query doesn't pay for pages that can't hold results.
 export const fetchAllPagesForQuery = async (
   query: string,
   options: PlacesFetchOptions
-): Promise<RawPlaceResult[]> => {
-  const allResults: RawPlaceResult[] = []
+): Promise<QueryPages> => {
+  const results: RawPlaceResult[] = []
   let pageToken: string | undefined
   let pagesFetched = 0
 
   do {
     await textSearchRateLimit()
     const page = await fetchTextSearchPage(query, pageToken, options)
-    allResults.push(...page.results)
+    results.push(...page.results)
     pageToken = page.results.length ? (page.nextPageToken ?? undefined) : undefined
     pagesFetched += 1
   } while (pageToken && pagesFetched < MAX_PAGES_PER_QUERY)
 
-  return allResults
+  return { results, truncated: Boolean(pageToken) }
 }
 
 export const dedupeByPlaceId = <T extends { placeId: string }>(records: T[]): T[] => {
@@ -269,6 +276,8 @@ export interface RawPlaceResultWithVertical extends RawPlaceResult {
 export interface Stage2Routing {
   continuing: RawPlaceResultWithVertical[]
   greenfield: RawPlaceResultWithVertical[]
+  // Has-website results dropped for a known chain or out-of-bounds review count
+  filteredCount: number
 }
 
 // Per docs/market-discovery.md Stage 2: no-website results route straight to greenfield,
@@ -277,18 +286,22 @@ export interface Stage2Routing {
 export const routeStage2 = (records: RawPlaceResultWithVertical[]): Stage2Routing => {
   const continuing: RawPlaceResultWithVertical[] = []
   const greenfield: RawPlaceResultWithVertical[] = []
+  let filteredCount = 0
 
   for (const record of records) {
     if (!record.website) {
       greenfield.push(record)
       continue
     }
-    if (record.reviewCount < MIN_REVIEW_COUNT || record.reviewCount > MAX_REVIEW_COUNT) continue
-    if (isKnownChain(record.name)) continue
+    const outOfBounds = record.reviewCount < MIN_REVIEW_COUNT || record.reviewCount > MAX_REVIEW_COUNT
+    if (outOfBounds || isKnownChain(record.name)) {
+      filteredCount += 1
+      continue
+    }
     continuing.push(record)
   }
 
-  return { continuing, greenfield }
+  return { continuing, greenfield, filteredCount }
 }
 
 // The full Stage 1 record per the doc, preserved (not trimmed to name/website/place_id/
@@ -327,11 +340,26 @@ export interface GreenfieldLead {
   longitude: number | null
 }
 
+// One Places query's coverage; `area` is the ZIP it searched, or the city when unsplit
+export interface QueryCoverage {
+  query: string
+  vertical: string
+  area: string
+  resultCount: number
+  truncated: boolean
+}
+
 export interface DiscoveryResult {
   continuing: ContinuingCandidate[]
   greenfield: GreenfieldLead[]
   // Places Text Search requests made (each one is billed)
   placesRequests: number
+  // Successful queries only; a failed query is logged and skipped
+  queries: QueryCoverage[]
+  // Raw results across all queries, then after dedupe, then dropped by Stage 2's filters
+  foundCount: number
+  dedupedCount: number
+  filteredCount: number
 }
 
 export const runDiscovery = async (
@@ -355,14 +383,16 @@ export const runDiscovery = async (
   }
 
   const allRaw: RawPlaceResultWithVertical[] = []
+  const queries: QueryCoverage[] = []
   const areas: (string | undefined)[] = config.zips?.length ? config.zips : [undefined]
 
   for (const businessType of config.businessTypes) {
     for (const zip of areas) {
       const query = buildPlacesQuery(businessType, config, zip)
       try {
-        const results = await fetchAllPagesForQuery(query, fetchOptions)
+        const { results, truncated } = await fetchAllPagesForQuery(query, fetchOptions)
         allRaw.push(...results.map((result) => ({ ...result, vertical: businessType })))
+        queries.push({ query, vertical: businessType, area: zip ?? config.city, resultCount: results.length, truncated })
       } catch (err) {
         process.stderr.write(
           `Skipping query "${query}": ${err instanceof Error ? err.message : String(err)}\n`
@@ -372,9 +402,8 @@ export const runDiscovery = async (
   }
 
   // Neighboring ZIPs overlap, so the same place can come back from several queries
-  const { continuing: continuingRaw, greenfield: greenfieldRaw } = routeStage2(
-    dedupeByPlaceId(allRaw)
-  )
+  const deduped = dedupeByPlaceId(allRaw)
+  const { continuing: continuingRaw, greenfield: greenfieldRaw, filteredCount } = routeStage2(deduped)
 
   const continuing = continuingRaw.map(
     (record): ContinuingCandidate => ({
@@ -408,7 +437,15 @@ export const runDiscovery = async (
     })
   )
 
-  return { continuing, greenfield, placesRequests }
+  return {
+    continuing,
+    greenfield,
+    placesRequests,
+    queries,
+    foundCount: allRaw.length,
+    dedupedCount: deduped.length,
+    filteredCount,
+  }
 }
 
 const csvEscape = (value: string | number | boolean): string => {
@@ -755,6 +792,108 @@ export const writeUnreachableCsv = async (
   await writeFile(filePath, unreachableToCsv(candidates), 'utf-8')
 }
 
+// ---------------------------------------------------------------------------
+// Run summary: the coverage funnel per docs/prd/lead-map.md "Run coverage"
+// ---------------------------------------------------------------------------
+
+// The v1 kinds of DiscoveryRunExport's SearchArea
+export type SearchArea =
+  | { kind: 'city'; city: string; state: string }
+  | { kind: 'zips'; zips: string[] }
+
+// Field names match DiscoveryRunExport.coverage. The Places counts are null on a
+// --from-candidates run, which skips Stages 1-2.
+export interface RunCoverage {
+  foundCount: number | null
+  dedupedCount: number | null
+  filteredCount: number | null
+  skippedKnownCount: number
+  scoredCount: number
+  unreachableCount: number
+  pitchCount: number
+  truncatedQueries: string[] | null
+}
+
+export interface RunSummary {
+  city: string | null
+  state: string | null
+  area: SearchArea | null
+  ranAt: string
+  coverage: RunCoverage
+  queries: QueryCoverage[] | null
+}
+
+export interface RunSummaryInput {
+  // Stages 1-2; omitted on --from-candidates
+  discovery?: { config: DiscoveryConfig; result: DiscoveryResult }
+  // Labels city/state when there is no discovery config
+  candidates: ContinuingCandidate[]
+  scoring: ScoringResult
+  ranAt: Date
+}
+
+export const RUN_SUMMARY_FILE = 'run-summary.json'
+
+export const buildRunSummary = ({ discovery, candidates, scoring, ranAt }: RunSummaryInput): RunSummary => {
+  const scoringCounts = {
+    // Until known-lead skipping lands
+    skippedKnownCount: 0,
+    scoredCount: scoring.ranked.length,
+    unreachableCount: scoring.unreachable.length,
+    pitchCount: scoring.ranked.filter((candidate) => candidate.pitch).length,
+  }
+
+  if (!discovery) {
+    return {
+      city: candidates[0]?.city ?? null,
+      state: candidates[0]?.state ?? null,
+      area: null,
+      ranAt: ranAt.toISOString(),
+      coverage: { foundCount: null, dedupedCount: null, filteredCount: null, ...scoringCounts, truncatedQueries: null },
+      queries: null,
+    }
+  }
+
+  const { config, result } = discovery
+  return {
+    city: config.city,
+    state: config.state,
+    area: config.zips?.length
+      ? { kind: 'zips', zips: config.zips }
+      : { kind: 'city', city: config.city, state: config.state },
+    ranAt: ranAt.toISOString(),
+    coverage: {
+      foundCount: result.foundCount,
+      dedupedCount: result.dedupedCount,
+      filteredCount: result.filteredCount,
+      ...scoringCounts,
+      truncatedQueries: result.queries.filter((query) => query.truncated).map((query) => query.query),
+    },
+    queries: result.queries,
+  }
+}
+
+export const formatRunFunnel = ({ coverage }: RunSummary): string => {
+  const count = (value: number | null): string => (value === null ? '-' : String(value))
+  const funnel =
+    `Funnel: found ${count(coverage.foundCount)}, deduped ${count(coverage.dedupedCount)}, ` +
+    `filtered ${count(coverage.filteredCount)}, skippedKnown ${coverage.skippedKnownCount}, ` +
+    `scored ${coverage.scoredCount}, unreachable ${coverage.unreachableCount}, pitch ${coverage.pitchCount}\n`
+  const truncated = coverage.truncatedQueries ?? []
+  if (!truncated.length) return funnel
+  return (
+    funnel +
+    `Truncated queries (hit the 60-result cap, need a finer split):\n` +
+    truncated.map((query) => `  ${query}\n`).join('')
+  )
+}
+
+export const writeRunSummary = async (summary: RunSummary, outDir: string): Promise<string> => {
+  const filePath = path.join(outDir, RUN_SUMMARY_FILE)
+  await writeFile(filePath, JSON.stringify(summary, null, 2) + '\n', 'utf-8')
+  return filePath
+}
+
 // Validates the interim continuing-candidates.json handoff file (written by a previous
 // Stage 1-2 run) before scoring it, so a stale or hand-edited file fails loudly.
 const ContinuingCandidatesFileSchema = z.array(
@@ -816,10 +955,15 @@ program
   .option('--concurrency <n>', 'Candidates scored in parallel', String(DEFAULT_SCORING_CONCURRENCY))
   .option('--no-visual', 'Skip the visual score (no browser, no Claude cost); the composite uses the other signals')
 
+interface LoadedCandidates {
+  candidates: ContinuingCandidate[]
+  discovery?: RunSummaryInput['discovery']
+}
+
 const loadCandidates = async (
   opts: CliOptions
-): Promise<ContinuingCandidate[]> => {
-  if (opts.fromCandidates) return readContinuingCandidates(opts.fromCandidates)
+): Promise<LoadedCandidates> => {
+  if (opts.fromCandidates) return { candidates: await readContinuingCandidates(opts.fromCandidates) }
 
   if (!opts.city || !opts.state) {
     throw new Error('--city and --state are required unless --from-candidates is given')
@@ -834,7 +978,8 @@ const loadCandidates = async (
     ...(opts.zips ? { zips: parseZips(opts.zips) } : {}),
   }
 
-  const { continuing, greenfield, placesRequests } = await runDiscovery(config)
+  const result = await runDiscovery(config)
+  const { continuing, greenfield, placesRequests } = result
   process.stdout.write(`Places requests: ${placesRequests}\n`)
 
   const greenfieldPath = path.join(opts.outDir, 'greenfield-leads.csv')
@@ -849,7 +994,7 @@ const loadCandidates = async (
     `Discovered ${continuing.length} continuing candidate(s) -> ${continuingPath}\n` +
       `Discovered ${greenfield.length} greenfield lead(s) -> ${greenfieldPath}\n`
   )
-  return continuing
+  return { candidates: continuing, discovery: { config, result } }
 }
 
 program.action(async (opts: CliOptions) => {
@@ -860,7 +1005,8 @@ program.action(async (opts: CliOptions) => {
     }
 
     await mkdir(opts.outDir, { recursive: true })
-    const candidates = await loadCandidates(opts)
+    const ranAt = new Date()
+    const { candidates, discovery } = await loadCandidates(opts)
 
     if (!process.env['PSI_API_KEY']) {
       process.stderr.write('PSI_API_KEY is not set: the composite will leave out the PSI signals.\n')
@@ -876,7 +1022,7 @@ program.action(async (opts: CliOptions) => {
         })
       : null
 
-    const { ranked, unreachable } = await scoreCandidates(candidates, {
+    const scoring = await scoreCandidates(candidates, {
       concurrency,
       ...(visualScorer && { scoreVisual: visualScorer.score }),
       onProgress: ({ candidate, completed, total, scored }) => {
@@ -884,6 +1030,7 @@ program.action(async (opts: CliOptions) => {
         process.stderr.write(`[${completed}/${total}] ${candidate.name}: ${outcome}\n`)
       },
     }).finally(() => visualScorer?.close())
+    const { ranked, unreachable } = scoring
 
     const candidatesPath = path.join(opts.outDir, 'candidates.csv')
     await writeCandidatesCsv(ranked, candidatesPath)
@@ -895,6 +1042,10 @@ program.action(async (opts: CliOptions) => {
         (visualScorer ? `, visual scoring cost $${visualScorer.costUsd().toFixed(2)}` : '') +
         '\n'
     )
+
+    const summary = buildRunSummary({ ...(discovery && { discovery }), candidates, scoring, ranAt })
+    const summaryPath = await writeRunSummary(summary, opts.outDir)
+    process.stdout.write(formatRunFunnel(summary) + `Run summary -> ${summaryPath}\n`)
   } catch (err) {
     process.stderr.write(`\nError: ${err instanceof Error ? err.message : String(err)}\n`)
     process.exit(1)
