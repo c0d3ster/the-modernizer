@@ -159,7 +159,7 @@ pnpm push-run leads/winchester --dry-run  # write leads/winchester/leads.json in
 pnpm push-run leads/winchester --allow-partial  # send even though some Places queries failed
 ```
 
-Builds a `DiscoveryRunExport` (`@modernizer/schema`, version 1) from the run folder's scored, greenfield and unreachable leads plus its run summary, validates it, and sends it with the ingest token. Re-pushing a run is safe: its `runId` (`<city>-<state>-<date>`) stays the same. A `--from-candidates` run can't be pushed, since it has no search area or Places counts.
+Builds a `DiscoveryRunExport` (`@modernizer/schema`, version 1) from the run folder's scored, greenfield and unreachable leads plus its run summary, validates it, and sends it with the ingest token. Re-pushing a run is safe: its `runId` (`<city>-<state>-<date>-<HHMM>`, local time) stays the same, and two runs of a city on the same day get different ids. A `--from-candidates` run can't be pushed, since it has no search area or Places counts.
 
 ## Environment
 

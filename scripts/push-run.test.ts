@@ -75,7 +75,8 @@ const RUN_SUMMARY = {
   city: 'Virginia Beach',
   state: 'VA',
   area: { kind: 'zips', zips: ['23451'] },
-  ranAt: '2026-11-21T14:00:00.000Z',
+  // Built from local time so the runId below doesn't depend on the machine's time zone
+  ranAt: new Date(2026, 10, 21, 9, 30).toISOString(),
   coverage: {
     foundCount: 60,
     dedupedCount: 50,
@@ -124,8 +125,21 @@ const ENV = { C0D3STER_URL: 'https://c0d3ster.example.com/', DISCOVERY_INGEST_TO
 const respond = (status: number, body = ''): typeof fetch => vi.fn<typeof fetch>(async () => new Response(body, { status }))
 
 describe('buildRunId', () => {
-  it('joins the city slug, state and ranAt date', () => {
-    expect(buildRunId('Virginia Beach', 'VA', '2026-11-21T14:00:00.000Z')).toBe('virginia-beach-va-2026-11-21')
+  it('joins the city slug, state, and ranAt local date and time', () => {
+    expect(buildRunId('Virginia Beach', 'VA', new Date(2026, 10, 21, 9, 30).toISOString())).toBe(
+      'virginia-beach-va-2026-11-21-0930'
+    )
+  })
+
+  it('gives two runs on the same day different ids', () => {
+    const morning = buildRunId('Virginia Beach', 'VA', new Date(2026, 10, 21, 9, 30).toISOString())
+    const afternoon = buildRunId('Virginia Beach', 'VA', new Date(2026, 10, 21, 15, 5).toISOString())
+    expect(afternoon).toBe('virginia-beach-va-2026-11-21-1505')
+    expect(afternoon).not.toBe(morning)
+  })
+
+  it('uses the local date, so a late evening run keeps its own day', () => {
+    expect(buildRunId('Austin', 'TX', new Date(2026, 10, 21, 23, 45).toISOString())).toBe('austin-tx-2026-11-21-2345')
   })
 })
 
@@ -136,7 +150,7 @@ describe('buildRunExport', () => {
     expect(discoveryRunExportSchema.safeParse(payload).success).toBe(true)
     expect(payload).toMatchObject({
       version: 1,
-      runId: 'virginia-beach-va-2026-11-21',
+      runId: 'virginia-beach-va-2026-11-21-0930',
       area: { kind: 'zips', zips: ['23451'] },
       pitchThreshold: 81,
       coverage: { foundCount: 60, truncatedQueries: ['plumber 23451'] },
@@ -175,7 +189,7 @@ describe('pushRun', () => {
     const fetchImpl = respond(200, '{"ok":true}')
     const report = await pushRun({ dir: await runDir(), env: ENV, fetchImpl })
 
-    expect(report).toContain('Pushed virginia-beach-va-2026-11-21: 3 lead(s)')
+    expect(report).toContain('Pushed virginia-beach-va-2026-11-21-0930: 3 lead(s)')
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     const [url, init] = vi.mocked(fetchImpl).mock.calls[0] ?? []
     expect(url).toBe('https://c0d3ster.example.com/api/discovery/runs')
@@ -194,6 +208,14 @@ describe('pushRun', () => {
     await expect(
       pushRun({ dir: await runDir(), env: ENV, fetchImpl: respond(400, '{"error":"invalid payload"}') })
     ).rejects.toThrow(/failed with 400: {"error":"invalid payload"}/)
+  })
+
+  it('passes a timeout signal and reports a timeout clearly', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    })
+    await expect(pushRun({ dir: await runDir(), env: ENV, fetchImpl })).rejects.toThrow(/got no response within 60s/)
+    expect(vi.mocked(fetchImpl).mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
   })
 
   it('refuses to send without the URL and token', async () => {
@@ -231,6 +253,6 @@ describe('pushRun', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
     expect(report).toContain('Dry run')
     const written: unknown = JSON.parse(await readFile(path.join(dir, 'leads.json'), 'utf-8'))
-    expect(discoveryRunExportSchema.parse(written).runId).toBe('virginia-beach-va-2026-11-21')
+    expect(discoveryRunExportSchema.parse(written).runId).toBe('virginia-beach-va-2026-11-21-0930')
   })
 })
