@@ -50,18 +50,27 @@ describe('createVisualScorer', () => {
     expect(onError).toHaveBeenCalledWith('https://gone.test', 'net::ERR_NAME_NOT_RESOLVED')
   })
 
-  it('keeps platform and features when the visual score is empty, unassessable or fails', async () => {
+  it('keeps platform and features when the visual score is empty or fails', async () => {
     const onError = vi.fn()
     const scorer = createVisualScorer({ screenshotDir: 'shots', onError })
     inspectSite.mockResolvedValueOnce(site([]))
     expect(await scorer.score('https://blank.test', 'c')).toEqual({ points: null, costUsd: 0, ...found })
     inspectSite.mockResolvedValueOnce(site(['a.jpg']))
-    scoreSiteVisually.mockResolvedValueOnce({ score: { unassessable: true, points: null }, usage })
-    expect(await scorer.score('https://bot.test', 'd')).toEqual({ points: null, costUsd: 0.03, ...found })
-    inspectSite.mockResolvedValueOnce(site(['a.jpg']))
     scoreSiteVisually.mockRejectedValueOnce(new Error('overloaded'))
     expect(await scorer.score('https://busy.test', 'f')).toEqual({ points: null, costUsd: 0, ...found })
     expect(onError).toHaveBeenCalledWith('https://busy.test', 'overloaded')
+  })
+
+  it('drops platform and features when the screenshots are unassessable, likely a bot check', async () => {
+    const scorer = createVisualScorer({ screenshotDir: 'shots' })
+    inspectSite.mockResolvedValueOnce(site(['a.jpg']))
+    scoreSiteVisually.mockResolvedValueOnce({ score: { unassessable: true, points: null }, usage })
+    expect(await scorer.score('https://bot.test', 'd')).toEqual({
+      points: null,
+      costUsd: 0.03,
+      platform: [],
+      detectedFeatures: [],
+    })
   })
 
   it('never runs more inspections at once than the limit', async () => {
