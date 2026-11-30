@@ -200,7 +200,6 @@ const fetchTextSearchPage = async (
 ): Promise<{ results: RawPlaceResult[]; nextPageToken: string | null }> => {
   if (!apiKey) throw new Error('GOOGLE_PLACES_API_KEY is not set')
 
-  onRequest?.()
   // textQuery is re-sent with every page; Google requires the same query params as the
   // request that issued the token.
   const response = await fetchImpl(PLACES_TEXT_SEARCH_ENDPOINT, {
@@ -217,6 +216,8 @@ const fetchTextSearchPage = async (
     }),
     signal: AbortSignal.timeout(30000),
   })
+  // Counted once Google answers, so a request that never arrived isn't counted as billed
+  onRequest?.()
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 300)
     throw new Error(`Places Text Search HTTP ${response.status}: ${detail}`)
@@ -380,7 +381,7 @@ export const runDiscovery = async (
   const fetchOptions: PlacesFetchOptions = {
     ...options,
     apiKey,
-    onRequest: () => {
+    onRequest: (): void => {
       placesRequests += 1
       options.onRequest?.()
     },
