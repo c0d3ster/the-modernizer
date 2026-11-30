@@ -473,6 +473,24 @@ describe('runDiscovery', () => {
     // Rows are labeled with --city/--state, not the ZIP
     expect(greenfield[0]).toMatchObject({ city: 'Virginia Beach', state: 'VA', vertical: 'plumber' })
   }, 10000)
+
+  it('does not count a request that failed before Google answered', async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (textQueryOf(init) === 'dentist 23452 VA') throw new Error('ECONNRESET')
+      return { ok: true, json: async () => textSearchPage([]) }
+    })
+    const fetchImpl = fetchMock as unknown as typeof fetch
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    const { placesRequests } = await runDiscovery(
+      { city: 'Virginia Beach', state: 'VA', businessTypes: ['plumber', 'dentist'], zips: ['23451', '23452'] },
+      { apiKey: 'test-key', fetchImpl }
+    )
+    stderr.mockRestore()
+
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(placesRequests).toBe(3)
+  })
 })
 
 const fetchResult = (
