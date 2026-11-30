@@ -65,7 +65,13 @@ export const createVisualScorer = ({ screenshotDir, concurrency = 2, scoreOption
     try {
       const { score: visual, usage } = await scoreSiteVisually(input, scoreOptions)
       spent += usage.estimatedCostUsd
-      return { ...unscored, points: visual.unassessable ? null : visual.points, costUsd: usage.estimatedCostUsd }
+      // Unassessable usually means a bot check or interstitial inspectSite didn't flag as
+      // blocked, so its platform and features aren't the site's either. An empty platform
+      // makes the caller fall back to the static HTML.
+      if (visual.unassessable) {
+        return { points: null, costUsd: usage.estimatedCostUsd, platform: [], detectedFeatures: [] }
+      }
+      return { ...unscored, points: visual.points, costUsd: usage.estimatedCostUsd }
     } catch (err) {
       reportError(url, err)
       return unscored
