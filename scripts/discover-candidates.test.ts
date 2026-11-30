@@ -1012,13 +1012,18 @@ describe('known-lead skipping', () => {
 
   interface RunDirFiles {
     continuing?: ContinuingCandidate[]
+    // Writes run-summary.json, which marks the run as finished
+    finished?: boolean
+    candidatesCsv?: string
     greenfield?: string
     unreachable?: string
   }
 
-  const runDir = async ({ continuing, greenfield, unreachable }: RunDirFiles): Promise<string> => {
+  const runDir = async ({ continuing, finished, candidatesCsv, greenfield, unreachable }: RunDirFiles): Promise<string> => {
     const dir = await mkdtemp(path.join(tmpdir(), 'skip-seen-'))
     if (continuing) await writeFile(path.join(dir, 'continuing-candidates.json'), JSON.stringify(continuing))
+    if (finished) await writeFile(path.join(dir, 'run-summary.json'), '{}')
+    if (candidatesCsv !== undefined) await writeFile(path.join(dir, 'candidates.csv'), candidatesCsv)
     if (greenfield !== undefined) await writeFile(path.join(dir, 'greenfield-leads.csv'), greenfield)
     if (unreachable !== undefined) await writeFile(path.join(dir, 'unreachable.csv'), unreachable)
     return dir
@@ -1027,6 +1032,7 @@ describe('known-lead skipping', () => {
   it('unions place_ids from every file across overlapping run dirs', async () => {
     const first = await runDir({
       continuing: [candidate('p1'), candidate('p2')],
+      finished: true,
       greenfield: greenfieldLeadsToCsv([greenfieldLead('g1')]),
     })
     const second = await runDir({
@@ -1039,10 +1045,35 @@ describe('known-lead skipping', () => {
     expect([...seen].sort()).toEqual(['g1', 'g2', 'p1', 'p2', 'u1'])
   })
 
-  it('accepts a dir with only continuing-candidates.json', async () => {
-    const dir = await runDir({ continuing: [candidate('p1')] })
+  it('accepts a finished dir with only continuing-candidates.json', async () => {
+    const dir = await runDir({ continuing: [candidate('p1')], finished: true })
 
     expect([...(await loadSeenPlaceIds([dir]))]).toEqual(['p1'])
+  })
+
+  it('ignores continuing-candidates.json from a run that never finished scoring', async () => {
+    // Crashed after Stage 2: candidates were handed off but never scored
+    const crashed = await runDir({
+      continuing: [candidate('p1'), candidate('p2')],
+      greenfield: greenfieldLeadsToCsv([greenfieldLead('g1')]),
+    })
+
+    expect([...(await loadSeenPlaceIds([crashed]))]).toEqual(['g1'])
+    await expect(loadSeenPlaceIds([await runDir({ continuing: [candidate('p1')] })])).rejects.toThrow(
+      /never finished scoring/
+    )
+  })
+
+  it('reads candidates.csv, and treats it as a finished run', async () => {
+    const dir = await runDir({
+      continuing: [candidate('p1')],
+      candidatesCsv: 'business_name,place_id\nAce,s1\n',
+    })
+
+    expect([...(await loadSeenPlaceIds([dir]))].sort()).toEqual(['p1', 's1'])
+    // Written before place_id was a column: nothing to match on, but not an error
+    const old = await runDir({ candidatesCsv: 'business_name,url\nAce,https://ace.example.com\n' })
+    expect([...(await loadSeenPlaceIds([old]))]).toEqual([])
   })
 
   it('rejects a missing dir', async () => {
@@ -1076,7 +1107,11 @@ describe('known-lead skipping', () => {
   })
 
   it('skips known candidates, layers filters, and reports the count in the summary', async () => {
-    const dir = await runDir({ continuing: [candidate('p1')], greenfield: greenfieldLeadsToCsv([greenfieldLead('p3')]) })
+    const dir = await runDir({
+      continuing: [candidate('p1')],
+      finished: true,
+      greenfield: greenfieldLeadsToCsv([greenfieldLead('p3')]),
+    })
     const seenFilter = await createSeenLeadFilter([dir])
     // Stand-in for the c0d3ster lookup layered on top
     const remoteFilter: KnownLeadFilter = async (placeIds) => new Set(placeIds.filter((id) => id === 'p4'))

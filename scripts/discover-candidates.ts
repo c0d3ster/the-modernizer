@@ -994,35 +994,70 @@ const readIfPresent = async (filePath: string, read: (filePath: string) => Promi
   }
 }
 
-const readCsvPlaceIds = async (filePath: string): Promise<string[]> => {
-  const [header, ...rows] = parseCsvRecords(await readFile(filePath, 'utf-8'))
-  const column = header?.indexOf('place_id') ?? -1
-  if (column === -1) throw new Error(`${filePath} has no place_id column`)
-  return rows.flatMap((cells) => {
-    const placeId = cells[column]
-    return placeId ? [placeId] : []
-  })
-}
+const csvPlaceIdReader =
+  ({ required }: { required: boolean }) =>
+  async (filePath: string): Promise<string[]> => {
+    const [header, ...rows] = parseCsvRecords(await readFile(filePath, 'utf-8'))
+    const column = header?.indexOf('place_id') ?? -1
+    if (column === -1) {
+      if (!required) return []
+      throw new Error(`${filePath} has no place_id column`)
+    }
+    return rows.flatMap((cells) => {
+      const placeId = cells[column]
+      return placeId ? [placeId] : []
+    })
+  }
+
+const readCsvPlaceIds = csvPlaceIdReader({ required: true })
+// candidates.csv files written before place_id was a column have nothing to match on
+const readCandidatesCsvPlaceIds = csvPlaceIdReader({ required: false })
 
 const readJsonPlaceIds = async (filePath: string): Promise<string[]> =>
   (await readContinuingCandidates(filePath)).map(({ placeId }) => placeId)
 
+const fileExists = async (filePath: string): Promise<boolean> => {
+  try {
+    await stat(filePath)
+    return true
+  } catch (err) {
+    if (isNotFound(err)) return false
+    throw err
+  }
+}
+
+// continuing-candidates.json is written before scoring starts, so a run that crashed partway has
+// candidates in it that were never scored. It only counts once the run finished, which
+// run-summary.json or candidates.csv (both written after scoring) shows.
+const isFinishedRun = async (dir: string): Promise<boolean> =>
+  (await fileExists(path.join(dir, RUN_SUMMARY_FILE))) || (await fileExists(path.join(dir, CANDIDATES_FILE)))
+
 // Every place_id in the given run folders' outputs. A folder that is missing, or holds
-// none of the three output files, is an error rather than a silent no-op.
+// none of the output files, is an error rather than a silent no-op.
 export const loadSeenPlaceIds = async (dirs: string[]): Promise<Set<string>> => {
   const seen = new Set<string>()
   for (const dir of dirs) {
-    const dirStat = await stat(dir).catch(() => null)
+    const dirStat = await stat(dir).catch((err: unknown) => {
+      if (isNotFound(err)) return null
+      throw err
+    })
     if (!dirStat?.isDirectory()) throw new Error(`--skip-seen: ${dir} is not a directory`)
 
+    const finished = await isFinishedRun(dir)
     const found = await Promise.all([
-      readIfPresent(path.join(dir, CONTINUING_CANDIDATES_FILE), readJsonPlaceIds),
+      finished ? readIfPresent(path.join(dir, CONTINUING_CANDIDATES_FILE), readJsonPlaceIds) : null,
+      readIfPresent(path.join(dir, CANDIDATES_FILE), readCandidatesCsvPlaceIds),
       readIfPresent(path.join(dir, GREENFIELD_LEADS_FILE), readCsvPlaceIds),
       readIfPresent(path.join(dir, UNREACHABLE_FILE), readCsvPlaceIds),
     ])
     if (found.every((placeIds) => placeIds === null)) {
+      const unfinished = !finished && (await fileExists(path.join(dir, CONTINUING_CANDIDATES_FILE)))
       throw new Error(
-        `--skip-seen: ${dir} has none of ${CONTINUING_CANDIDATES_FILE}, ${GREENFIELD_LEADS_FILE}, ${UNREACHABLE_FILE}`
+        unfinished
+          ? `--skip-seen: ${dir} never finished scoring (no ${RUN_SUMMARY_FILE} or ${CANDIDATES_FILE}), so its ` +
+              `${CONTINUING_CANDIDATES_FILE} isn't trusted; finish it with --from-candidates first`
+          : `--skip-seen: ${dir} has none of ${CONTINUING_CANDIDATES_FILE}, ${CANDIDATES_FILE}, ` +
+              `${GREENFIELD_LEADS_FILE}, ${UNREACHABLE_FILE}`
       )
     }
     for (const placeId of found.flatMap((placeIds) => placeIds ?? [])) seen.add(placeId)
@@ -1032,7 +1067,7 @@ export const loadSeenPlaceIds = async (dirs: string[]): Promise<Set<string>> => 
 
 export const createSeenLeadFilter = async (dirs: string[]): Promise<KnownLeadFilter> => {
   const seen = await loadSeenPlaceIds(dirs)
-  return async (placeIds) => new Set(placeIds.filter((placeId) => seen.has(placeId)))
+  return async (placeIds): Promise<Set<string>> => new Set(placeIds.filter((placeId) => seen.has(placeId)))
 }
 
 export interface KnownLeadSkip {
