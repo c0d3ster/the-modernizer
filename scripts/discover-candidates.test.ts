@@ -474,7 +474,7 @@ describe('runDiscovery', () => {
     expect(greenfield[0]).toMatchObject({ city: 'Virginia Beach', state: 'VA', vertical: 'plumber' })
   }, 10000)
 
-  it('does not count a request that failed before Google answered', async () => {
+  it('does not count a request that failed before Google answered, and records the failed query', async () => {
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       if (textQueryOf(init) === 'dentist 23452 VA') throw new Error('ECONNRESET')
       return { ok: true, json: async () => textSearchPage([]) }
@@ -482,7 +482,7 @@ describe('runDiscovery', () => {
     const fetchImpl = fetchMock as unknown as typeof fetch
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 
-    const { placesRequests } = await runDiscovery(
+    const { placesRequests, failedQueries } = await runDiscovery(
       { city: 'Virginia Beach', state: 'VA', businessTypes: ['plumber', 'dentist'], zips: ['23451', '23452'] },
       { apiKey: 'test-key', fetchImpl }
     )
@@ -490,6 +490,7 @@ describe('runDiscovery', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(placesRequests).toBe(3)
+    expect(failedQueries).toEqual(['dentist 23452 VA'])
   })
 })
 
@@ -924,6 +925,7 @@ describe('run coverage', () => {
         unreachableCount: 1,
         pitchCount: 1,
         truncatedQueries: ['plumber 23451 VA'],
+        failedQueries: [],
       },
       queries: result.queries,
     })
@@ -944,6 +946,7 @@ describe('run coverage', () => {
           greenfield: [],
           placesRequests: 1,
           queries: [{ query: 'plumber Austin TX', vertical: 'plumber', area: 'Austin', resultCount: 0, truncated: false }],
+          failedQueries: ['dentist Austin TX'],
           foundCount: 0,
           dedupedCount: 0,
           filteredCount: 0,
@@ -956,6 +959,10 @@ describe('run coverage', () => {
 
     expect(summary.area).toEqual({ kind: 'city', city: 'Austin', state: 'TX' })
     expect(summary.coverage.truncatedQueries).toEqual([])
+    expect(summary.coverage.failedQueries).toEqual(['dentist Austin TX'])
+    expect(formatRunFunnel(summary)).toContain(
+      'Failed queries (results missing from this run, re-run them):\n  dentist Austin TX\n'
+    )
   })
 
   it('leaves the Places counts null on --from-candidates', () => {
@@ -975,6 +982,7 @@ describe('run coverage', () => {
         unreachableCount: 1,
         pitchCount: 1,
         truncatedQueries: null,
+        failedQueries: null,
       },
       queries: null,
     })

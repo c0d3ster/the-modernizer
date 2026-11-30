@@ -84,6 +84,8 @@ const runSummaryFileSchema = z.object({
     unreachableCount: z.number(),
     pitchCount: z.number(),
     truncatedQueries: z.array(z.string()).nullable(),
+    // Missing from summaries written before failed queries were recorded
+    failedQueries: z.array(z.string()).nullable().default([]),
   }),
 })
 
@@ -219,7 +221,7 @@ interface DiscoveredRun {
 
 // The payload needs the search area and the Places funnel, which a --from-candidates run doesn't have
 const requireDiscovery = ({ city, state, area, coverage }: RunSummaryFile, filePath: string): DiscoveredRun => {
-  const { foundCount, dedupedCount, filteredCount, truncatedQueries } = coverage
+  const { foundCount, dedupedCount, filteredCount, truncatedQueries, failedQueries } = coverage
   if (
     city === null ||
     state === null ||
@@ -227,13 +229,19 @@ const requireDiscovery = ({ city, state, area, coverage }: RunSummaryFile, fileP
     foundCount === null ||
     dedupedCount === null ||
     filteredCount === null ||
-    truncatedQueries === null
+    truncatedQueries === null ||
+    failedQueries === null
   ) {
     throw new Error(
       `${filePath} has no search area or Places counts (a --from-candidates run); push the run that ran discovery`
     )
   }
-  return { city, state, area, coverage: { ...coverage, foundCount, dedupedCount, filteredCount, truncatedQueries } }
+  return {
+    city,
+    state,
+    area,
+    coverage: { ...coverage, foundCount, dedupedCount, filteredCount, truncatedQueries, failedQueries },
+  }
 }
 
 /** Builds and validates the DiscoveryRunExport for one run folder. */
@@ -276,6 +284,8 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
 export interface PushRunOptions {
   dir: string
   dryRun?: boolean
+  // Send a run even though some Places queries failed
+  allowPartial?: boolean
   env?: NodeJS.ProcessEnv
   fetchImpl?: typeof fetch
 }
@@ -284,11 +294,20 @@ export interface PushRunOptions {
 export const pushRun = async ({
   dir,
   dryRun = false,
+  allowPartial = false,
   env = process.env,
   fetchImpl = fetch,
 }: PushRunOptions): Promise<string> => {
   const payload = await buildRunExport(dir)
   const summary = `${payload.runId}: ${payload.leads.length} lead(s)`
+
+  const { failedQueries } = payload.coverage
+  if (failedQueries.length && !allowPartial && !dryRun) {
+    throw new Error(
+      `${failedQueries.length} Places quer${failedQueries.length === 1 ? 'y' : 'ies'} failed in this run ` +
+        `(${failedQueries.join(', ')}), so its coverage is incomplete. Re-run discovery, or pass --allow-partial to send it anyway`
+    )
+  }
 
   if (dryRun) {
     const filePath = path.join(dir, DRY_RUN_FILE)
@@ -317,6 +336,7 @@ export const pushRun = async ({
 
 interface CliOptions {
   dryRun?: boolean
+  allowPartial?: boolean
 }
 
 const program = new Command()
@@ -326,9 +346,11 @@ program
   .description('Send a discover-candidates run folder to c0d3ster as a DiscoveryRunExport (docs/prd/lead-map.md)')
   .argument('<dir>', 'Run folder with candidates.csv and run-summary.json')
   .option('--dry-run', `Write the payload to <dir>/${DRY_RUN_FILE} instead of sending it`)
-  .action(async (dir: string, opts: CliOptions) => {
+  .option('--allow-partial', 'Send the run even though some Places queries failed')
+  .action(async (dir: string, opts: CliOptions): Promise<void> => {
     try {
-      process.stdout.write(`${await pushRun({ dir, dryRun: opts.dryRun ?? false })}\n`)
+      const report = await pushRun({ dir, dryRun: opts.dryRun ?? false, allowPartial: opts.allowPartial ?? false })
+      process.stdout.write(`${report}\n`)
     } catch (err) {
       process.stderr.write(`\nError: ${err instanceof Error ? err.message : String(err)}\n`)
       process.exit(1)

@@ -35,6 +35,7 @@ interface DiscoveryRunExport {
     unreachableCount: number
     pitchCount: number
     truncatedQueries: string[] // queries that hit the 60-result cap
+    failedQueries: string[]    // queries that errored; push-run refuses the run without --allow-partial
   }
   leads: Lead[]
 }
