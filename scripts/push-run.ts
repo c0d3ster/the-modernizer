@@ -37,6 +37,7 @@ import {
 
 export const DRY_RUN_FILE = 'leads.json'
 export const RUNS_ENDPOINT = '/api/discovery/runs'
+export const PUSH_TIMEOUT_MS = 60_000
 
 const isNotFound = (err: unknown): boolean => err instanceof Error && 'code' in err && err.code === 'ENOENT'
 
@@ -141,9 +142,17 @@ const slugify = (value: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
 
-// "<city-slug>-<state>-<ranAt date>", e.g. "virginia-beach-va-2026-11-21"
-export const buildRunId = (city: string, state: string, ranAt: string): string =>
-  `${slugify(city)}-${slugify(state)}-${ranAt.slice(0, 10)}`
+const pad = (value: number): string => String(value).padStart(2, '0')
+
+// "<city-slug>-<state>-<local date>-<local HHMM>", e.g. "virginia-beach-va-2026-11-21-0930". The
+// time keeps two runs of a city on the same day (say two --zips batches) from overwriting each
+// other in c0d3ster, and comes from run-summary.json, so re-pushing a folder keeps its id. Local
+// time, so an evening run isn't labeled with tomorrow's UTC date.
+export const buildRunId = (city: string, state: string, ranAt: string): string => {
+  const at = new Date(ranAt)
+  const date = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+  return `${slugify(city)}-${slugify(state)}-${date}-${pad(at.getHours())}${pad(at.getMinutes())}`
+}
 
 const splitList = (cell: string): string[] =>
   cell
@@ -326,6 +335,13 @@ export const pushRun = async ({
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(payload),
+    // A host that accepts the connection but never answers would otherwise hang the push
+    signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
+  }).catch((err: unknown) => {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new Error(`POST ${url} got no response within ${PUSH_TIMEOUT_MS / 1000}s`)
+    }
+    throw err
   })
   if (!response.ok) {
     const body = (await response.text().catch(() => '')).slice(0, 500)

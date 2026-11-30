@@ -20,7 +20,7 @@ The modernizer finds and scores local businesses (discovery, composite score, co
 ```ts
 interface DiscoveryRunExport {
   version: 1
-  runId: string            // e.g. "virginia-beach-va-2026-11-21"; makes a re-push idempotent
+  runId: string            // e.g. "virginia-beach-va-2026-11-21-0930" (local date and time); makes a re-push idempotent
   city: string             // display label; for a circle, the city the center falls in
   state: string
   area: SearchArea         // what was searched; see "Next phase: map-based scans"

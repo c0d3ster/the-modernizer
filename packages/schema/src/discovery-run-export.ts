@@ -84,7 +84,7 @@ export const runCoverageSchema = z.object({
 
 export const discoveryRunExportSchema = z.object({
   version: z.literal(DISCOVERY_RUN_EXPORT_VERSION),
-  // e.g. "virginia-beach-va-2026-11-21"; makes a re-push idempotent
+  // e.g. "virginia-beach-va-2026-11-21-0930" (local date and time); makes a re-push idempotent
   runId: z.string().min(1),
   city: z.string(),
   state: z.string(),
