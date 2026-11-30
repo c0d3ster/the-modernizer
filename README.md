@@ -156,6 +156,7 @@ Add `--skip-seen <dir...>` to skip candidates an earlier run already found: any 
 ```bash
 pnpm push-run leads/winchester            # POST to <C0D3STER_URL>/api/discovery/runs
 pnpm push-run leads/winchester --dry-run  # write leads/winchester/leads.json instead
+pnpm push-run leads/winchester --allow-partial  # send even though some Places queries failed
 ```
 
 Builds a `DiscoveryRunExport` (`@modernizer/schema`, version 1) from the run folder's scored, greenfield and unreachable leads plus its run summary, validates it, and sends it with the ingest token. Re-pushing a run is safe: its `runId` (`<city>-<state>-<date>`) stays the same. A `--from-candidates` run can't be pushed, since it has no search area or Places counts.
@@ -203,7 +204,7 @@ Run from `scripts/` with `node --env-file-if-exists=../.env --import tsx <script
 | Script | What it does |
 |---|---|
 | `discover-candidates.ts` (`pnpm discover`) | Market-discovery pipeline: Places search, filtering, scoring, CSV output |
-| `push-run.ts` (`pnpm push-run <dir>`) | Sends a run folder to c0d3ster as a `DiscoveryRunExport`; `--dry-run` writes `leads.json` |
+| `push-run.ts` (`pnpm push-run <dir>`) | Sends a run folder to c0d3ster as a `DiscoveryRunExport`; `--dry-run` writes `leads.json`, `--allow-partial` sends a run with failed queries |
 | `score-sites.ts` | Inspects and visually scores any list of `name=url` pairs, e.g. reference sites or generated sites served locally. Writes screenshots and scores under `--out` |
 | `eval-visual-score.ts` (`pnpm eval:visual`) | Runs the visual scorer over the hand-rated bench and reports agreement with the hand ratings |
 | `fit-rule-points.ts` | Fits the rubric's point values to the hand ratings from recorded findings (no API calls) |

@@ -41,6 +41,7 @@ const runExport = (area: SearchArea): DiscoveryRunExport => ({
     unreachableCount: 5,
     pitchCount: 30,
     truncatedQueries: ['plumber 23451'],
+    failedQueries: [],
   },
   leads: [lead, { ...lead, placeId: 'ChIJ456', kind: 'greenfield', url: null, score: null, pitch: null, signals: null, platform: [], detectedFeatures: [] }],
 })

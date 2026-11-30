@@ -359,8 +359,10 @@ export interface DiscoveryResult {
   greenfield: GreenfieldLead[]
   // Places Text Search requests made (each one is billed)
   placesRequests: number
-  // Successful queries only; a failed query is logged and skipped
+  // Successful queries only; a failed query is logged, skipped and listed in failedQueries
   queries: QueryCoverage[]
+  // Queries that errored, so their results are missing from the run
+  failedQueries: string[]
   // Raw results across all queries, then after dedupe, then dropped by Stage 2's filters
   foundCount: number
   dedupedCount: number
@@ -389,6 +391,7 @@ export const runDiscovery = async (
 
   const allRaw: RawPlaceResultWithVertical[] = []
   const queries: QueryCoverage[] = []
+  const failedQueries: string[] = []
   const areas: (string | undefined)[] = config.zips?.length ? config.zips : [undefined]
 
   for (const businessType of config.businessTypes) {
@@ -399,6 +402,7 @@ export const runDiscovery = async (
         allRaw.push(...results.map((result) => ({ ...result, vertical: businessType })))
         queries.push({ query, vertical: businessType, area: zip ?? config.city, resultCount: results.length, truncated })
       } catch (err) {
+        failedQueries.push(query)
         process.stderr.write(
           `Skipping query "${query}": ${err instanceof Error ? err.message : String(err)}\n`
         )
@@ -448,6 +452,7 @@ export const runDiscovery = async (
     greenfield,
     placesRequests,
     queries,
+    failedQueries,
     foundCount: allRaw.length,
     dedupedCount: deduped.length,
     filteredCount,
@@ -835,6 +840,8 @@ export interface RunCoverage {
   unreachableCount: number
   pitchCount: number
   truncatedQueries: string[] | null
+  // Queries that errored; a run with any is incomplete, and push-run refuses it by default
+  failedQueries: string[] | null
 }
 
 export interface RunSummary {
@@ -879,7 +886,14 @@ export const buildRunSummary = ({
       state: candidates[0]?.state ?? null,
       area: null,
       ranAt: ranAt.toISOString(),
-      coverage: { foundCount: null, dedupedCount: null, filteredCount: null, ...scoringCounts, truncatedQueries: null },
+      coverage: {
+        foundCount: null,
+        dedupedCount: null,
+        filteredCount: null,
+        ...scoringCounts,
+        truncatedQueries: null,
+        failedQueries: null,
+      },
       queries: null,
     }
   }
@@ -898,6 +912,7 @@ export const buildRunSummary = ({
       filteredCount: result.filteredCount,
       ...scoringCounts,
       truncatedQueries: result.queries.filter((query) => query.truncated).map((query) => query.query),
+      failedQueries: result.failedQueries,
     },
     queries: result.queries,
   }
@@ -909,12 +924,12 @@ export const formatRunFunnel = ({ coverage }: RunSummary): string => {
     `Funnel: found ${count(coverage.foundCount)}, deduped ${count(coverage.dedupedCount)}, ` +
     `filtered ${count(coverage.filteredCount)}, skippedKnown ${coverage.skippedKnownCount}, ` +
     `scored ${coverage.scoredCount}, unreachable ${coverage.unreachableCount}, pitch ${coverage.pitchCount}\n`
-  const truncated = coverage.truncatedQueries ?? []
-  if (!truncated.length) return funnel
+  const listed = (heading: string, queries: string[] | null): string =>
+    queries?.length ? `${heading}:\n` + queries.map((query) => `  ${query}\n`).join('') : ''
   return (
     funnel +
-    `Truncated queries (hit the 60-result cap, need a finer split):\n` +
-    truncated.map((query) => `  ${query}\n`).join('')
+    listed('Truncated queries (hit the 60-result cap, need a finer split)', coverage.truncatedQueries) +
+    listed('Failed queries (results missing from this run, re-run them)', coverage.failedQueries)
   )
 }
 

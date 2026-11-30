@@ -77,6 +77,9 @@ export const runCoverageSchema = z.object({
   pitchCount: count,
   // Queries that hit the 60-result cap
   truncatedQueries: z.array(z.string()),
+  // Queries that errored, so the run is missing their results. push-run only sends a run with
+  // any when given --allow-partial.
+  failedQueries: z.array(z.string()),
 })
 
 export const discoveryRunExportSchema = z.object({

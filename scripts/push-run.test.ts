@@ -85,6 +85,7 @@ const RUN_SUMMARY = {
     unreachableCount: 1,
     pitchCount: 1,
     truncatedQueries: ['plumber 23451'],
+    failedQueries: [],
   },
   queries: [],
 }
@@ -199,6 +200,27 @@ describe('pushRun', () => {
     const fetchImpl = respond(200)
     await expect(pushRun({ dir: await runDir(), env: {}, fetchImpl })).rejects.toThrow(/C0D3STER_URL/)
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('refuses a run with failed queries unless --allow-partial is given', async () => {
+    const summary = { ...RUN_SUMMARY, coverage: { ...RUN_SUMMARY.coverage, failedQueries: ['dentist 23451 VA'] } }
+    const dir = await runDir(summary)
+    const fetchImpl = respond(200)
+
+    await expect(pushRun({ dir, env: ENV, fetchImpl })).rejects.toThrow(/1 Places query failed.*--allow-partial/)
+    expect(fetchImpl).not.toHaveBeenCalled()
+
+    await pushRun({ dir, env: ENV, fetchImpl, allowPartial: true })
+    const [, init] = vi.mocked(fetchImpl).mock.calls[0] ?? []
+    expect(discoveryRunExportSchema.parse(JSON.parse(String(init?.body))).coverage.failedQueries).toEqual([
+      'dentist 23451 VA',
+    ])
+  })
+
+  it('reads a run summary written before failed queries were recorded as having none', async () => {
+    const { failedQueries: _dropped, ...coverage } = RUN_SUMMARY.coverage
+    const payload = await buildRunExport(await runDir({ ...RUN_SUMMARY, coverage }))
+    expect(payload.coverage.failedQueries).toEqual([])
   })
 
   it('writes leads.json on a dry run without calling fetch', async () => {
