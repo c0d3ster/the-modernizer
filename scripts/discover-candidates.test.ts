@@ -1004,6 +1004,7 @@ describe('run coverage', () => {
         scoredCount: 2,
         unreachableCount: 1,
         deadSiteCount: 1,
+        socialPageCount: 0,
         blockedCount: 0,
         pitchCount: 1,
         truncatedQueries: ['plumber 23451 VA'],
@@ -1013,7 +1014,7 @@ describe('run coverage', () => {
     })
 
     expect(formatRunFunnel(summary)).toBe(
-      'Funnel: found 7, deduped 6, filtered 2, skippedKnown 0, scored 2, unreachable 1 (dead or parked 1, blocked 0), pitch 1\n' +
+      'Funnel: found 7, deduped 6, filtered 2, skippedKnown 0, scored 2, unreachable 1 (dead or parked 1, social page 0, blocked 0), pitch 1\n' +
         'Truncated queries (hit the 60-result cap, need a finer split):\n' +
         '  plumber 23451 VA\n'
     )
@@ -1064,6 +1065,7 @@ describe('run coverage', () => {
         scoredCount: 2,
         unreachableCount: 1,
         deadSiteCount: 1,
+        socialPageCount: 0,
         blockedCount: 0,
         pitchCount: 1,
         truncatedQueries: null,
@@ -1072,7 +1074,7 @@ describe('run coverage', () => {
       queries: null,
     })
     expect(formatRunFunnel(summary)).toBe(
-      'Funnel: found -, deduped -, filtered -, skippedKnown 0, scored 2, unreachable 1 (dead or parked 1, blocked 0), pitch 1\n'
+      'Funnel: found -, deduped -, filtered -, skippedKnown 0, scored 2, unreachable 1 (dead or parked 1, social page 0, blocked 0), pitch 1\n'
     )
   })
 })

@@ -573,8 +573,28 @@ export interface HomepageFetch {
 //   They need a new site, so they're leads like greenfield.
 // - parked: the domain loads a registrar or parking lander instead of the business. Same as dead.
 // - blocked: a bot check or rate limit answered instead. The site may be fine; review by hand.
-export const SITE_STATUSES = ['dead', 'parked', 'blocked'] as const
+// - social: Google's website field is a social profile (a Facebook page), so the business has
+//   no site of its own. A lead like greenfield, kept apart because the page is a contact point.
+export const SITE_STATUSES = ['dead', 'parked', 'blocked', 'social'] as const
 export type SiteStatus = (typeof SITE_STATUSES)[number]
+
+const SOCIAL_HOSTS: Record<string, string> = {
+  'facebook.com': 'Facebook page',
+  'fb.com': 'Facebook page',
+  'fb.me': 'Facebook page',
+  'instagram.com': 'Instagram profile',
+}
+
+// The social network a website URL points at, or null for a site of the business's own
+export const socialPageOf = (website: string): string | null => {
+  try {
+    const host = new URL(/^https?:\/\//i.test(website) ? website : `https://${website}`).hostname.toLowerCase()
+    const match = Object.keys(SOCIAL_HOSTS).find((domain) => host === domain || host.endsWith(`.${domain}`))
+    return match ? (SOCIAL_HOSTS[match] ?? null) : null
+  } catch {
+    return null
+  }
+}
 
 export interface SiteProblem {
   siteStatus: SiteStatus
@@ -778,6 +798,10 @@ export const scoreCandidate = async (
     now = new Date(),
   }: ScoringOptions = {}
 ): Promise<ScoredCandidate | UnreachableCandidate> => {
+  // A social profile isn't the business's own site: nothing to fetch or score
+  const social = socialPageOf(candidate.website)
+  if (social) return { ...candidate, siteStatus: 'social', detail: social }
+
   // Stage 3: plain GET + static signals (SSL, viewport, staleness, etc.)
   const homepage = await fetchHomepage(candidate.website, fetchPage, fetchInBrowser)
   if (isSiteProblem(homepage)) return { ...candidate, ...homepage }
@@ -1004,10 +1028,12 @@ export interface RunCoverage {
   filteredCount: number | null
   skippedKnownCount: number
   scoredCount: number
-  // Every candidate whose site couldn't be scored: deadSiteCount + blockedCount
+  // Every candidate whose site couldn't be scored: deadSiteCount + socialPageCount + blockedCount
   unreachableCount: number
   // Dead or parked sites: leads that need a new site
   deadSiteCount: number
+  // A social profile (a Facebook page) instead of a website: leads that need a site
+  socialPageCount: number
   // Bot checks and rate limits: the site may be fine
   blockedCount: number
   pitchCount: number
@@ -1043,6 +1069,7 @@ export const runSummaryFileSchema = z.object({
     scoredCount: z.number(),
     unreachableCount: z.number(),
     deadSiteCount: z.number().default(0),
+    socialPageCount: z.number().default(0),
     blockedCount: z.number().default(0),
     pitchCount: z.number(),
     truncatedQueries: z.array(z.string()).nullable(),
@@ -1081,7 +1108,7 @@ export const RUN_SUMMARY_FILE = 'run-summary.json'
 
 export type ScoringCounts = Pick<
   RunCoverage,
-  'scoredCount' | 'unreachableCount' | 'deadSiteCount' | 'blockedCount' | 'pitchCount'
+  'scoredCount' | 'unreachableCount' | 'deadSiteCount' | 'socialPageCount' | 'blockedCount' | 'pitchCount'
 >
 
 export const countScoring = ({
@@ -1093,12 +1120,14 @@ export const countScoring = ({
   pitchCount: number
   unreachable: SiteProblem[]
 }): ScoringCounts => {
-  const blockedCount = unreachable.filter(({ siteStatus }) => siteStatus === 'blocked').length
+  const count = (...statuses: SiteStatus[]): number =>
+    unreachable.filter(({ siteStatus }) => statuses.includes(siteStatus)).length
   return {
     scoredCount,
     unreachableCount: unreachable.length,
-    deadSiteCount: unreachable.length - blockedCount,
-    blockedCount,
+    deadSiteCount: count('dead', 'parked'),
+    socialPageCount: count('social'),
+    blockedCount: count('blocked'),
     pitchCount,
   }
 }
@@ -1166,7 +1195,8 @@ export const formatRunFunnel = ({ coverage }: RunSummary): string => {
     `Funnel: found ${count(coverage.foundCount)}, deduped ${count(coverage.dedupedCount)}, ` +
     `filtered ${count(coverage.filteredCount)}, skippedKnown ${coverage.skippedKnownCount}, ` +
     `scored ${coverage.scoredCount}, unreachable ${coverage.unreachableCount} ` +
-    `(dead or parked ${coverage.deadSiteCount}, blocked ${coverage.blockedCount}), pitch ${coverage.pitchCount}\n`
+    `(dead or parked ${coverage.deadSiteCount}, social page ${coverage.socialPageCount}, blocked ${coverage.blockedCount}), ` +
+    `pitch ${coverage.pitchCount}\n`
   const listed = (heading: string, queries: string[] | null): string =>
     queries?.length ? `${heading}:\n` + queries.map((query) => `  ${query}\n`).join('') : ''
   return (
@@ -1926,7 +1956,11 @@ program.action(async (opts: CliOptions): Promise<void> => {
         (visualScorer ? `, visual scoring cost $${visualScorer.costUsd().toFixed(2)}` : '') +
         '\n'
     )
-    process.stdout.write(formatRunFunnel(summary) + `Run summary -> ${path.join(plan.outDir, RUN_SUMMARY_FILE)}\n`)
+    const funnel = formatRunFunnel(summary) + `Run summary -> ${path.join(plan.outDir, RUN_SUMMARY_FILE)}\n`
+    await new Promise<void>((resolve) => process.stdout.write(funnel, () => resolve()))
+    // Every file is written by now. Exit instead of waiting on whatever handle a dependency left
+    // open (browser connections, keep-alive sockets): a finished run once sat after this line.
+    process.exit(0)
   } catch (err) {
     process.stderr.write(`\nError: ${err instanceof Error ? err.message : String(err)}\n`)
     process.exit(1)

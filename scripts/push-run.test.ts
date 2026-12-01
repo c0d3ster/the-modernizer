@@ -73,6 +73,16 @@ const unreachable: UnreachableCandidate = {
   detail: 'HTTP 403',
 }
 
+const social: UnreachableCandidate = {
+  ...unreachable,
+  name: 'Kempsville Body Shop',
+  website: 'https://www.facebook.com/kempsvillebodyshop/',
+  placeId: 'social-1',
+  vertical: 'auto body shop',
+  siteStatus: 'social',
+  detail: 'Facebook page',
+}
+
 const parked: UnreachableCandidate = {
   ...unreachable,
   name: 'PiTA Restaurant',
@@ -95,7 +105,7 @@ const RUN_SUMMARY = {
     filteredCount: 10,
     skippedKnownCount: 0,
     scoredCount: 1,
-    unreachableCount: 2,
+    unreachableCount: 3,
     pitchCount: 1,
     truncatedQueries: ['plumber 23451'],
     failedQueries: [],
@@ -128,7 +138,7 @@ const runDir = async (summary: object = RUN_SUMMARY, rows: CandidateCells[] = [S
       },
     ])
   )
-  await writeFile(path.join(dir, 'unreachable.csv'), unreachableToCsv([unreachable, parked]))
+  await writeFile(path.join(dir, 'unreachable.csv'), unreachableToCsv([unreachable, parked, social]))
   return dir
 }
 
@@ -165,13 +175,14 @@ describe('buildRunExport', () => {
       runId: 'virginia-beach-va-2026-11-21-0930',
       area: { kind: 'zips', zips: ['23451'] },
       pitchThreshold: 81,
-      coverage: { foundCount: 60, truncatedQueries: ['plumber 23451'], deadSiteCount: 1, blockedCount: 1 },
+      coverage: { foundCount: 60, truncatedQueries: ['plumber 23451'], deadSiteCount: 1, socialPageCount: 1, blockedCount: 1 },
     })
     expect(payload.leads.map(({ kind, placeId }) => `${kind}:${placeId}`)).toEqual([
       'scored:scored-1',
       'greenfield:greenfield-1',
       'unreachable:unreachable-1',
       'dead_site:parked-1',
+      'social_page:social-1',
     ])
     expect(payload.leads[0]).toMatchObject({
       reviewCount: 42,
@@ -203,7 +214,7 @@ describe('buildRunExport', () => {
     )
     const payload = await buildRunExport(dir)
     expect(payload.leads.at(-1)).toMatchObject({ kind: 'unreachable', placeId: 'old-1', notes: '' })
-    expect(payload.coverage).toMatchObject({ deadSiteCount: 0, blockedCount: 1 })
+    expect(payload.coverage).toMatchObject({ deadSiteCount: 0, socialPageCount: 0, blockedCount: 1 })
   })
 
   it('refuses a run that is still scoring or was stopped partway', async () => {
@@ -225,13 +236,13 @@ describe('pushRun', () => {
     const fetchImpl = respond(200, '{"ok":true}')
     const report = await pushRun({ dir: await runDir(), env: ENV, fetchImpl })
 
-    expect(report).toContain('Pushed virginia-beach-va-2026-11-21-0930: 4 lead(s)')
+    expect(report).toContain('Pushed virginia-beach-va-2026-11-21-0930: 5 lead(s)')
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     const [url, init] = vi.mocked(fetchImpl).mock.calls[0] ?? []
     expect(url).toBe('https://c0d3ster.example.com/api/discovery/runs')
     expect(init?.method).toBe('POST')
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer secret')
-    expect(discoveryRunExportSchema.parse(JSON.parse(String(init?.body))).leads).toHaveLength(4)
+    expect(discoveryRunExportSchema.parse(JSON.parse(String(init?.body))).leads).toHaveLength(5)
   })
 
   it('fails on 401 with the status', async () => {

@@ -105,9 +105,12 @@ const unreachableRowSchema = placeRowSchema.extend({
 
 type UnreachableRow = z.infer<typeof unreachableRowSchema>
 
-// Dead and parked sites are leads (they need a new site); a blocked one may be fine
-const unreachableKind = ({ site_status }: UnreachableRow): 'dead_site' | 'unreachable' =>
-  site_status === 'dead' || site_status === 'parked' ? 'dead_site' : 'unreachable'
+// Dead and parked sites and social pages are leads (they need a site); a blocked one may be fine
+const unreachableKind = ({ site_status }: UnreachableRow): 'dead_site' | 'social_page' | 'unreachable' => {
+  if (site_status === 'dead' || site_status === 'parked') return 'dead_site'
+  if (site_status === 'social') return 'social_page'
+  return 'unreachable'
+}
 
 const unreachableLead = (row: UnreachableRow): Lead => ({
   ...placeLead(row, unreachableKind(row), row.url || null),
@@ -222,7 +225,7 @@ interface DiscoveredRun {
   city: string
   state: string
   area: SearchArea
-  coverage: Omit<RunCoverageExport, 'deadSiteCount' | 'blockedCount'>
+  coverage: Omit<RunCoverageExport, 'deadSiteCount' | 'socialPageCount' | 'blockedCount'>
 }
 
 // The payload needs the search area and the Places funnel, which a --from-candidates run doesn't have
@@ -278,7 +281,8 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
   )
   const greenfield = (await readCsvRows(path.join(dir, GREENFIELD_LEADS_FILE), placeRowSchema)) ?? []
   const unreachable = (await readCsvRows(path.join(dir, UNREACHABLE_FILE), unreachableRowSchema)) ?? []
-  const deadSiteCount = unreachable.filter((row) => unreachableKind(row) === 'dead_site').length
+  const countKind = (kind: ReturnType<typeof unreachableKind>): number =>
+    unreachable.filter((row) => unreachableKind(row) === kind).length
 
   return discoveryRunExportSchema.parse({
     version: DISCOVERY_RUN_EXPORT_VERSION,
@@ -289,7 +293,12 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
     ranAt: summary.ranAt,
     pitchThreshold: PITCH_THRESHOLD,
     // Counted from the rows, so files written before site_status existed still add up
-    coverage: { ...coverage, deadSiteCount, blockedCount: unreachable.length - deadSiteCount },
+    coverage: {
+      ...coverage,
+      deadSiteCount: countKind('dead_site'),
+      socialPageCount: countKind('social_page'),
+      blockedCount: countKind('unreachable'),
+    },
     leads: [
       ...scored,
       ...greenfield.map((row) => placeLead(row, 'greenfield', null)),

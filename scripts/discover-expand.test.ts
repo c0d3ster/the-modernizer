@@ -14,9 +14,12 @@ import {
   fetchHomepage,
   greenfieldLeadsToCsv,
   isCapped,
+  countScoring,
   readContinuingCandidates,
   readExistingRun,
+  scoreCandidate,
   searchSplit,
+  socialPageOf,
   splitRectangle,
   worthBrowserRetry,
   writeRunSummary,
@@ -255,5 +258,39 @@ describe('browser retry', () => {
     expect(worthBrowserRetry([{ failure: 'status', status: 429, detail: '' }])).toBe(true)
     expect(worthBrowserRetry([{ failure: 'network', status: null, detail: 'ENOTFOUND' }])).toBe(false)
     expect(worthBrowserRetry([{ failure: 'status', status: 410, detail: '' }])).toBe(false)
+  })
+})
+
+describe('social pages', () => {
+  it('recognizes Facebook and Instagram URLs, with or without a scheme or subdomain', () => {
+    expect(socialPageOf('https://www.facebook.com/kempsville98/')).toBe('Facebook page')
+    expect(socialPageOf('http://facebook.com/GivingTreeChiropractic')).toBe('Facebook page')
+    expect(socialPageOf('m.facebook.com/somebiz')).toBe('Facebook page')
+    expect(socialPageOf('https://www.instagram.com/somebiz')).toBe('Instagram profile')
+    expect(socialPageOf('https://notfacebook.com/')).toBeNull()
+    expect(socialPageOf('https://goodplumbing.example.com')).toBeNull()
+  })
+
+  it('labels a Facebook page as social without fetching it', async () => {
+    const fetchPage = vi.fn(async (url: string) => loaded(url))
+    const result = await scoreCandidate({ ...knownCandidate, website: 'https://www.facebook.com/kempsville98/' }, { fetchPage })
+
+    expect(result).toMatchObject({ siteStatus: 'social', detail: 'Facebook page' })
+    expect(fetchPage).not.toHaveBeenCalled()
+  })
+
+  it('counts social pages apart from dead sites and blocks', () => {
+    expect(
+      countScoring({
+        scoredCount: 1,
+        pitchCount: 0,
+        unreachable: [
+          { siteStatus: 'social', detail: 'Facebook page' },
+          { siteStatus: 'parked', detail: 'parked domain lander' },
+          { siteStatus: 'dead', detail: 'HTTP 404' },
+          { siteStatus: 'blocked', detail: 'HTTP 403' },
+        ],
+      })
+    ).toEqual({ scoredCount: 1, pitchCount: 0, unreachableCount: 4, deadSiteCount: 2, socialPageCount: 1, blockedCount: 1 })
   })
 })

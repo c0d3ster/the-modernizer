@@ -32,8 +32,9 @@ interface DiscoveryRunExport {
     filteredCount: number      // chains and review-count bounds
     skippedKnownCount: number
     scoredCount: number
-    unreachableCount: number   // deadSiteCount + blockedCount
+    unreachableCount: number   // deadSiteCount + socialPageCount + blockedCount
     deadSiteCount: number
+    socialPageCount: number
     blockedCount: number
     pitchCount: number
     truncatedQueries: string[] // queries that hit the 60-result cap
@@ -53,7 +54,7 @@ type SearchArea =
 interface Lead {
   placeId: string          // stable Google id: the upsert key across runs
   name: string
-  kind: 'scored' | 'greenfield' | 'dead_site' | 'unreachable' // dead_site: listed site is dead or parked; unreachable: bot check
+  kind: 'scored' | 'greenfield' | 'dead_site' | 'social_page' | 'unreachable' // dead_site: listed site is dead or parked; social_page: listed site is a Facebook page; unreachable: bot check
   vertical: string
   phone: string
   address: string
