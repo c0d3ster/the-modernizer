@@ -172,4 +172,4 @@ Branch: overnight/2026-11-29/r1-07-t18-places-pricing
 
 ### Deviations
 
-- The price is unverified. WebFetch, WebSearch, the browser and curl were all denied in this session, so the figure comes from Google's post-March-2025 price list as remembered and is marked unverified in the doc. The PR carries a NEEDS HUMAN step to confirm it against the pricing page and add the check date. N4 should not hard-code the figure until that's done.
+- The price was unverified overnight (no web access). Checked against Google's pricing and Places SKU pages on 2026-12-01: Text Search Enterprise is $35.00 per 1,000 up to 100,000 a month ($28.00 after), 1,000 free a month, so the figure stands and N4 can use it. Neither page says whether `nextPageToken` pages bill separately; the estimate assumes they do.
