@@ -614,10 +614,13 @@ export const fetchHomepage = async (
     )
   }
 
-  // A bot check on either probe outranks a dead http fallback: the site may be fine
+  // A bot check on either probe outranks everything (the site may be fine); after that, a probe
+  // the server answered (say an http 404) says more than a TLS or network error on the other
   const httpsProblem = classifyPageFailure(https.failure)
   const httpProblem = classifyPageFailure(http.failure)
-  return httpProblem.siteStatus === 'blocked' ? httpProblem : httpsProblem
+  if (httpsProblem.siteStatus === 'blocked') return httpsProblem
+  if (httpProblem.siteStatus === 'blocked') return httpProblem
+  return https.failure.status === null && http.failure.status !== null ? httpProblem : httpsProblem
 }
 
 // Places website URIs often carry tracking params (e.g. `?utm_source=gmb`), and Wayback
