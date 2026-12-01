@@ -15,13 +15,13 @@ import {
   discoveryRunExportSchema,
   parseCandidatesCsv,
   parseCsvRecords,
-  searchAreaSchema,
 } from '@modernizer/schema'
 import type {
   CandidateScore,
   DetectedProjectFeature,
   DiscoveryRunExport,
   Lead,
+  LeadKind,
   RunCoverageExport,
   SearchArea,
 } from '@modernizer/schema'
@@ -32,7 +32,9 @@ import {
   GREENFIELD_LEADS_FILE,
   INSPECTIONS_FILE,
   RUN_SUMMARY_FILE,
+  SITE_STATUSES,
   UNREACHABLE_FILE,
+  runSummaryFileSchema,
 } from './discover-candidates.js'
 
 export const DRY_RUN_FILE = 'leads.json'
@@ -69,27 +71,6 @@ const parseJson = (text: string, filePath: string): unknown => {
 // Run folder inputs
 // ---------------------------------------------------------------------------
 
-// What discover-candidates writes to run-summary.json. Area and the Places counts are null on a
-// --from-candidates run.
-const runSummaryFileSchema = z.object({
-  city: z.string().nullable(),
-  state: z.string().nullable(),
-  area: searchAreaSchema.nullable(),
-  ranAt: z.string().datetime(),
-  coverage: z.object({
-    foundCount: z.number().nullable(),
-    dedupedCount: z.number().nullable(),
-    filteredCount: z.number().nullable(),
-    skippedKnownCount: z.number(),
-    scoredCount: z.number(),
-    unreachableCount: z.number(),
-    pitchCount: z.number(),
-    truncatedQueries: z.array(z.string()).nullable(),
-    // Missing from summaries written before failed queries were recorded
-    failedQueries: z.array(z.string()).nullable().default([]),
-  }),
-})
-
 type RunSummaryFile = z.infer<typeof runSummaryFileSchema>
 
 const inspectionsFileSchema = z.record(z.string(), z.array(detectedProjectFeatureSchema))
@@ -115,7 +96,23 @@ const placeRowSchema = z.object({
   longitude: csvNumber(-180, 180),
 })
 
-const unreachableRowSchema = placeRowSchema.extend({ url: z.string() })
+// site_status and detail are missing from files written before they were added
+const unreachableRowSchema = placeRowSchema.extend({
+  url: z.string(),
+  site_status: z.preprocess(emptyToNull, z.enum(SITE_STATUSES).nullable().default(null)),
+  detail: z.string().default(''),
+})
+
+type UnreachableRow = z.infer<typeof unreachableRowSchema>
+
+// Dead and parked sites are leads (they need a new site); a blocked one may be fine
+const unreachableKind = ({ site_status }: UnreachableRow): 'dead_site' | 'unreachable' =>
+  site_status === 'dead' || site_status === 'parked' ? 'dead_site' : 'unreachable'
+
+const unreachableLead = (row: UnreachableRow): Lead => ({
+  ...placeLead(row, unreachableKind(row), row.url || null),
+  notes: row.site_status ? `${row.site_status}${row.detail ? `: ${row.detail}` : ''}` : '',
+})
 
 type PlaceRow = z.infer<typeof placeRowSchema>
 
@@ -200,7 +197,7 @@ const scoredLead = (
   }
 }
 
-const placeLead = (row: PlaceRow, kind: 'greenfield' | 'unreachable', url: string | null): Lead => ({
+const placeLead = (row: PlaceRow, kind: Exclude<LeadKind, 'scored'>, url: string | null): Lead => ({
   placeId: row.place_id,
   name: row.business_name,
   kind,
@@ -225,7 +222,7 @@ interface DiscoveredRun {
   city: string
   state: string
   area: SearchArea
-  coverage: RunCoverageExport
+  coverage: Omit<RunCoverageExport, 'deadSiteCount' | 'blockedCount'>
 }
 
 // The payload needs the search area and the Places funnel, which a --from-candidates run doesn't have
@@ -249,7 +246,17 @@ const requireDiscovery = ({ city, state, area, coverage }: RunSummaryFile, fileP
     city,
     state,
     area,
-    coverage: { ...coverage, foundCount, dedupedCount, filteredCount, truncatedQueries, failedQueries },
+    coverage: {
+      foundCount,
+      dedupedCount,
+      filteredCount,
+      skippedKnownCount: coverage.skippedKnownCount,
+      scoredCount: coverage.scoredCount,
+      unreachableCount: coverage.unreachableCount,
+      pitchCount: coverage.pitchCount,
+      truncatedQueries,
+      failedQueries,
+    },
   }
 }
 
@@ -257,6 +264,9 @@ const requireDiscovery = ({ city, state, area, coverage }: RunSummaryFile, fileP
 export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> => {
   const summaryPath = path.join(dir, RUN_SUMMARY_FILE)
   const summary = runSummaryFileSchema.parse(parseJson(await readRequired(summaryPath), summaryPath))
+  if (!summary.scoringComplete) {
+    throw new Error(`${dir} is still scoring, or was stopped partway; finish it with --resume ${dir} first`)
+  }
   const { area, city, state, coverage } = requireDiscovery(summary, summaryPath)
 
   const inspectionsPath = path.join(dir, INSPECTIONS_FILE)
@@ -268,6 +278,7 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
   )
   const greenfield = (await readCsvRows(path.join(dir, GREENFIELD_LEADS_FILE), placeRowSchema)) ?? []
   const unreachable = (await readCsvRows(path.join(dir, UNREACHABLE_FILE), unreachableRowSchema)) ?? []
+  const deadSiteCount = unreachable.filter((row) => unreachableKind(row) === 'dead_site').length
 
   return discoveryRunExportSchema.parse({
     version: DISCOVERY_RUN_EXPORT_VERSION,
@@ -277,11 +288,12 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
     area,
     ranAt: summary.ranAt,
     pitchThreshold: PITCH_THRESHOLD,
-    coverage,
+    // Counted from the rows, so files written before site_status existed still add up
+    coverage: { ...coverage, deadSiteCount, blockedCount: unreachable.length - deadSiteCount },
     leads: [
       ...scored,
       ...greenfield.map((row) => placeLead(row, 'greenfield', null)),
-      ...unreachable.map((row) => placeLead(row, 'unreachable', row.url || null)),
+      ...unreachable.map(unreachableLead),
     ],
   } satisfies DiscoveryRunExport)
 }

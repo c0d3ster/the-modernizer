@@ -31,7 +31,9 @@ export const searchAreaSchema = z.discriminatedUnion('kind', [
 const count = z.number().int().nonnegative()
 const signal = z.number().min(0).max(100).nullable()
 
-export const LEAD_KINDS = ['scored', 'greenfield', 'unreachable'] as const
+// dead_site: Google lists a website but it doesn't load or is a parked domain, so the business
+// needs a new site. unreachable: a bot check or rate limit answered; the site may be fine.
+export const LEAD_KINDS = ['scored', 'greenfield', 'dead_site', 'unreachable'] as const
 
 export const leadSignalsSchema = z.object({
   visual: signal,
@@ -73,7 +75,10 @@ export const runCoverageSchema = z.object({
   filteredCount: count,
   skippedKnownCount: count,
   scoredCount: count,
+  // deadSiteCount + blockedCount
   unreachableCount: count,
+  deadSiteCount: count,
+  blockedCount: count,
   pitchCount: count,
   // Queries that hit the 60-result cap
   truncatedQueries: z.array(z.string()),

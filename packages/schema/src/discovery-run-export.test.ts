@@ -39,6 +39,8 @@ const runExport = (area: SearchArea): DiscoveryRunExport => ({
     skippedKnownCount: 0,
     scoredCount: 70,
     unreachableCount: 5,
+    deadSiteCount: 3,
+    blockedCount: 2,
     pitchCount: 30,
     truncatedQueries: ['plumber 23451'],
     failedQueries: [],

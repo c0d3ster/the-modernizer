@@ -7,7 +7,7 @@ import type { CandidateScore } from '@modernizer/schema'
 import { describe, expect, it, vi } from 'vitest'
 
 import { greenfieldLeadsToCsv, unreachableToCsv } from './discover-candidates.js'
-import type { ContinuingCandidate } from './discover-candidates.js'
+import type { UnreachableCandidate } from './discover-candidates.js'
 import { buildRunExport, buildRunId, pushRun } from './push-run.js'
 
 type CandidateCells = Partial<Record<keyof CandidateScore, string>>
@@ -56,7 +56,7 @@ const candidatesCsv = (rows: CandidateCells[]): string =>
     ...rows.map((row) => CANDIDATE_SCORE_COLUMNS.map((column) => quote(row[column] ?? '')).join(',')),
   ].join('\n') + '\n'
 
-const unreachable: ContinuingCandidate = {
+const unreachable: UnreachableCandidate = {
   name: 'Gone Salon',
   website: 'https://gone.example.com',
   placeId: 'unreachable-1',
@@ -69,6 +69,18 @@ const unreachable: ContinuingCandidate = {
   vertical: 'salon',
   latitude: null,
   longitude: null,
+  siteStatus: 'blocked',
+  detail: 'HTTP 403',
+}
+
+const parked: UnreachableCandidate = {
+  ...unreachable,
+  name: 'PiTA Restaurant',
+  website: 'https://pitarestaurantva.com/',
+  placeId: 'parked-1',
+  vertical: 'restaurant',
+  siteStatus: 'parked',
+  detail: 'parked domain lander',
 }
 
 const RUN_SUMMARY = {
@@ -83,7 +95,7 @@ const RUN_SUMMARY = {
     filteredCount: 10,
     skippedKnownCount: 0,
     scoredCount: 1,
-    unreachableCount: 1,
+    unreachableCount: 2,
     pitchCount: 1,
     truncatedQueries: ['plumber 23451'],
     failedQueries: [],
@@ -116,7 +128,7 @@ const runDir = async (summary: object = RUN_SUMMARY, rows: CandidateCells[] = [S
       },
     ])
   )
-  await writeFile(path.join(dir, 'unreachable.csv'), unreachableToCsv([unreachable]))
+  await writeFile(path.join(dir, 'unreachable.csv'), unreachableToCsv([unreachable, parked]))
   return dir
 }
 
@@ -153,12 +165,13 @@ describe('buildRunExport', () => {
       runId: 'virginia-beach-va-2026-11-21-0930',
       area: { kind: 'zips', zips: ['23451'] },
       pitchThreshold: 81,
-      coverage: { foundCount: 60, truncatedQueries: ['plumber 23451'] },
+      coverage: { foundCount: 60, truncatedQueries: ['plumber 23451'], deadSiteCount: 1, blockedCount: 1 },
     })
     expect(payload.leads.map(({ kind, placeId }) => `${kind}:${placeId}`)).toEqual([
       'scored:scored-1',
       'greenfield:greenfield-1',
       'unreachable:unreachable-1',
+      'dead_site:parked-1',
     ])
     expect(payload.leads[0]).toMatchObject({
       reviewCount: 42,
@@ -171,7 +184,30 @@ describe('buildRunExport', () => {
       screenshotUrl: null,
     })
     expect(payload.leads[1]).toMatchObject({ url: null, score: null, signals: null, rating: 4.2, vertical: 'bakery' })
-    expect(payload.leads[2]).toMatchObject({ url: 'https://gone.example.com', reviewCount: 9, rating: null, vertical: 'salon' })
+    expect(payload.leads[2]).toMatchObject({
+      url: 'https://gone.example.com',
+      reviewCount: 9,
+      rating: null,
+      vertical: 'salon',
+      notes: 'blocked: HTTP 403',
+    })
+    expect(payload.leads[3]).toMatchObject({ url: 'https://pitarestaurantva.com/', notes: 'parked: parked domain lander' })
+  })
+
+  it('sends unreachable rows from files written before site_status existed as unreachable', async () => {
+    const dir = await runDir()
+    await writeFile(
+      path.join(dir, 'unreachable.csv'),
+      'business_name,phone,address,city,state,url,review_count,place_id,latitude,longitude,vertical,rating\n' +
+        'Old Row,,1 St,Virginia Beach,VA,https://old.example.com,3,old-1,,,salon,\n'
+    )
+    const payload = await buildRunExport(dir)
+    expect(payload.leads.at(-1)).toMatchObject({ kind: 'unreachable', placeId: 'old-1', notes: '' })
+    expect(payload.coverage).toMatchObject({ deadSiteCount: 0, blockedCount: 1 })
+  })
+
+  it('refuses a run that is still scoring or was stopped partway', async () => {
+    await expect(buildRunExport(await runDir({ ...RUN_SUMMARY, scoringComplete: false }))).rejects.toThrow(/--resume/)
   })
 
   it('rejects a --from-candidates run, which has no area or Places counts', async () => {
@@ -189,13 +225,13 @@ describe('pushRun', () => {
     const fetchImpl = respond(200, '{"ok":true}')
     const report = await pushRun({ dir: await runDir(), env: ENV, fetchImpl })
 
-    expect(report).toContain('Pushed virginia-beach-va-2026-11-21-0930: 3 lead(s)')
+    expect(report).toContain('Pushed virginia-beach-va-2026-11-21-0930: 4 lead(s)')
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     const [url, init] = vi.mocked(fetchImpl).mock.calls[0] ?? []
     expect(url).toBe('https://c0d3ster.example.com/api/discovery/runs')
     expect(init?.method).toBe('POST')
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer secret')
-    expect(discoveryRunExportSchema.parse(JSON.parse(String(init?.body))).leads).toHaveLength(3)
+    expect(discoveryRunExportSchema.parse(JSON.parse(String(init?.body))).leads).toHaveLength(4)
   })
 
   it('fails on 401 with the status', async () => {
