@@ -135,8 +135,7 @@ pnpm score <url> --no-visual   # skip the browser and Claude cost
 ### Find and score a whole city
 
 ```bash
-cd scripts
-pnpm discover --city Winchester --state VA --out-dir ../leads/winchester
+pnpm discover-candidates --city Winchester --state VA --out-dir leads/winchester
 ```
 
 This runs Google Places search (needs `GOOGLE_PLACES_API_KEY`), filters out chains and businesses with too few or too many reviews, then scores every candidate with a website. It writes:
@@ -169,7 +168,7 @@ Put keys in `.env` at the repo root; the CLIs load it automatically.
 |---|---|---|
 | `ANTHROPIC_API_KEY` | `--claude`, extraction, visual scoring | Without it, visual scoring is skipped |
 | `PSI_API_KEY` | Candidate scoring | Google Cloud key with the PageSpeed Insights API enabled; free up to 25,000 queries/day |
-| `GOOGLE_PLACES_API_KEY` | `pnpm discover` without `--from-candidates` | Places API (New) |
+| `GOOGLE_PLACES_API_KEY` | `pnpm discover-candidates` without `--from-candidates` | Places API (New) |
 | `C0D3STER_URL` | `pnpm push-run` | Base URL of the c0d3ster site, e.g. `https://c0d3ster.com` |
 | `DISCOVERY_INGEST_TOKEN` | `pnpm push-run` | Bearer token c0d3ster's discovery routes accept |
 | `MODERNIZER_CHROMIUM_PATH` | Visual scoring | Only needed when Playwright's expected Chromium build isn't installed; `pnpm --filter @modernizer/discovery exec playwright install chromium` installs it |
@@ -203,7 +202,7 @@ Run from `scripts/` with `node --env-file-if-exists=../.env --import tsx <script
 
 | Script | What it does |
 |---|---|
-| `discover-candidates.ts` (`pnpm discover`) | Market-discovery pipeline: Places search, filtering, scoring, CSV output |
+| `discover-candidates.ts` (`pnpm discover-candidates`) | Market-discovery pipeline: Places search, filtering, scoring, CSV output |
 | `push-run.ts` (`pnpm push-run <dir>`) | Sends a run folder to c0d3ster as a `DiscoveryRunExport`; `--dry-run` writes `leads.json`, `--allow-partial` sends a run with failed queries |
 | `score-sites.ts` | Inspects and visually scores any list of `name=url` pairs, e.g. reference sites or generated sites served locally. Writes screenshots and scores under `--out` |
 | `eval-visual-score.ts` (`pnpm eval:visual`) | Runs the visual scorer over the hand-rated bench and reports agreement with the hand ratings |
