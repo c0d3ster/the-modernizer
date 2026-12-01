@@ -17,7 +17,7 @@ import {
 
 // Full pipeline against fabricated fixtures (no live data exists to record): Stage 1 uses a
 // fake Places fetch whose website URIs point at an in-process HTTP server serving four
-// candidate homepages of varying age, Stage 3 fetches them with the real staticFetch, and
+// candidate homepages of varying age, Stage 3 fetches them with the real discoveryFetch, and
 // Wayback/PSI are stubbed so the run is deterministic and offline. The server is plain
 // http, so every https probe fails and no_ssl fires for all of them.
 const filler = (text: string): string => `<p>${text.repeat(20)}</p>`
@@ -42,9 +42,12 @@ const SITES: Record<string, string> = {
     <meta property="og:title" content="Modern Dental">
     </head><body><img src="/smile.jpg" srcset="/smile.jpg 1x, /smile@2x.jpg 2x" alt="Smile">
     ${filler('Gentle family dentistry with same-day appointments. ')}<p>© 2026 Modern Dental</p></body></html>`,
-  // Too little visible text for staticFetch, so this candidate is unscoreable.
+  // A thin page still counts as a site and gets scored
   '/thin-salon/': '<html><body><p>Coming soon</p></body></html>',
 }
+
+// Places also lists a site the server doesn't have (404): a dead site, kept in unreachable.csv
+const PLACE_PATHS = [...Object.keys(SITES), '/gone-salon/']
 
 // Wayback stub keyed by path: the diner last changed in 2016 (capped staleness), the
 // plumber in 2024, the dentist has no Wayback data.
@@ -86,7 +89,7 @@ const fakePlacesFetch = (): typeof fetch =>
   vi.fn(async () => ({
     ok: true,
     json: async () => ({
-      places: Object.keys(SITES).map((sitePath, index) => ({
+      places: PLACE_PATHS.map((sitePath, index) => ({
         id: `place-${index}`,
         displayName: { text: sitePath.replaceAll('/', '') },
         websiteUri: `${baseUrl}${sitePath}`,
@@ -99,13 +102,16 @@ const fakePlacesFetch = (): typeof fetch =>
     }),
   })) as unknown as typeof fetch
 
+const RANKED_ORDER = ['old-diner', 'mid-plumber', 'thin-salon', 'modern-dental']
+const RANKED_PITCH = [true, true, true, false]
+
 describe('discovery pipeline (integration)', () => {
   it('runs Stages 1-5 and writes a ranked candidates.csv', async () => {
     const { continuing } = await runDiscovery(
       { city: 'Austin', state: 'TX', businessTypes: ['restaurant'] },
       { apiKey: 'test-key', fetchImpl: fakePlacesFetch() }
     )
-    expect(continuing).toHaveLength(4)
+    expect(continuing).toHaveLength(5)
 
     const { ranked, unreachable } = await scoreCandidates(continuing, {
       fetchSnapshots: async (lookupUrl) =>
@@ -117,12 +123,8 @@ describe('discovery pipeline (integration)', () => {
       now: new Date('2026-10-04T00:00:00Z'),
     })
 
-    expect(unreachable.map(({ name }) => name)).toEqual(['thin-salon'])
-    expect(ranked.map(({ name }) => name)).toEqual([
-      'old-diner',
-      'mid-plumber',
-      'modern-dental',
-    ])
+    expect(unreachable).toEqual([expect.objectContaining({ name: 'gone-salon', siteStatus: 'dead', detail: 'HTTP 404' })])
+    expect(ranked.map(({ name }) => name)).toEqual(RANKED_ORDER)
     expect(ranked.every(({ staticScore }) => staticScore.noSsl)).toBe(true)
 
     const outDir = await mkdtemp(path.join(tmpdir(), 'candidates-'))
@@ -133,7 +135,7 @@ describe('discovery pipeline (integration)', () => {
     expect(lines[0]).toBe(CANDIDATES_CSV_HEADER.join(','))
     // Map pins, place_id, review count and rating come through from Places
     expect(lines.slice(1).every((line) => /,36\.8\d*,-75\.98,[^,]*,[^,]*,place-\d,25,4\.5$/.test(line))).toBe(true)
-    expect(lines).toHaveLength(4)
+    expect(lines).toHaveLength(5)
 
     const scoreColumn = CANDIDATES_CSV_HEADER.indexOf('score')
     const scores = lines
@@ -143,13 +145,14 @@ describe('discovery pipeline (integration)', () => {
     // No PSI or visual score for the diner, so its composite is static v2 alone: 100 - (40+30+30) = 0
     expect(scores[0]).toBe(0)
     expect(ranked[0]?.staticScore.score).toBe(0)
-    expect(ranked.map(({ pitch }) => pitch)).toEqual([true, true, false])
+    expect(ranked.map(({ pitch }) => pitch)).toEqual(RANKED_PITCH)
 
     const unreachablePath = path.join(outDir, 'unreachable.csv')
     await writeUnreachableCsv(unreachable, unreachablePath)
     const unreachableLines = (await readFile(unreachablePath, 'utf-8')).trim().split('\n')
     expect(unreachableLines[0]).toBe(UNREACHABLE_CSV_HEADER.join(','))
     expect(unreachableLines).toHaveLength(2)
-    expect(unreachableLines[1]).toContain('thin-salon')
+    expect(unreachableLines[1]).toContain('gone-salon')
+    expect(unreachableLines[1]).toContain(',dead,HTTP 404')
   }, 30000)
 })
