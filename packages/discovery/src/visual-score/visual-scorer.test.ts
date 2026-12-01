@@ -1,15 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { inspectSite, scoreSiteVisually, close } = vi.hoisted(() => ({
-  inspectSite: vi.fn(),
-  scoreSiteVisually: vi.fn(),
-  close: vi.fn(),
-}))
+interface FakeBrowser {
+  close: () => Promise<void>
+  isConnected: () => boolean
+}
 
-vi.mock('../inspect/inspect-site.js', () => ({
-  inspectSite,
-  launchInspectionBrowser: async (): Promise<{ close: typeof close }> => ({ close }),
-}))
+const { inspectSite, scoreSiteVisually, close, launchInspectionBrowser } = vi.hoisted(() => {
+  const closeBrowser = vi.fn(async (): Promise<void> => undefined)
+  return {
+    inspectSite: vi.fn(),
+    scoreSiteVisually: vi.fn(),
+    close: closeBrowser,
+    launchInspectionBrowser: vi.fn(async (): Promise<FakeBrowser> => ({ close: closeBrowser, isConnected: () => true })),
+  }
+})
+
+vi.mock('../inspect/inspect-site.js', () => ({ inspectSite, launchInspectionBrowser }))
 vi.mock('./visual-score.js', () => ({
   scoreSiteVisually,
   visualScoreInputFromInspection: (inspection: { images: string[] }): { images: string[] } => ({ images: inspection.images }),
@@ -87,5 +93,18 @@ describe('createVisualScorer', () => {
     const scorer = createVisualScorer({ screenshotDir: 'shots', concurrency: 2 })
     await Promise.all(['a', 'b', 'c', 'd', 'e'].map((s) => scorer.score(`https://${s}.test`, s)))
     expect(peak).toBe(2)
+  })
+
+  it('relaunches the browser after it crashes or is closed, instead of failing every later site', async () => {
+    let connected = true
+    launchInspectionBrowser.mockImplementationOnce(async () => ({ close, isConnected: () => connected }))
+    inspectSite.mockResolvedValue(site(['a.jpg']))
+    scoreSiteVisually.mockResolvedValue({ score: { unassessable: false, points: 70 }, usage })
+    const scorer = createVisualScorer({ screenshotDir: 'shots' })
+
+    await scorer.score('https://a.test', 'a')
+    connected = false
+    expect(await scorer.score('https://b.test', 'b')).toMatchObject({ points: 70 })
+    expect(launchInspectionBrowser).toHaveBeenCalledTimes(2)
   })
 })

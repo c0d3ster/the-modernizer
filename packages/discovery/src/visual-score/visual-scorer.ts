@@ -55,6 +55,19 @@ export const createVisualScorer = ({ screenshotDir, concurrency = 2, scoreOption
     if (next) next()
     else active--
   }
+  // Relaunches when the browser has crashed or been closed, so one lost browser doesn't fail every
+  // later site in a long run. Only the first caller to notice replaces it.
+  const getBrowser = async (): Promise<Browser> => {
+    const current = browser
+    if (current) {
+      const launched = await current.catch(() => null)
+      if (launched?.isConnected()) return launched
+      if (browser === current) browser = null
+    }
+    browser ??= launchInspectionBrowser()
+    return browser
+  }
+
   const reportError = (url: string, err: unknown): void =>
     onError?.(url, (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? '')
 
@@ -81,8 +94,7 @@ export const createVisualScorer = ({ screenshotDir, concurrency = 2, scoreOption
   const score = async (url: string, slug: string): Promise<VisualOutcome | null> => {
     await acquire()
     try {
-      browser ??= launchInspectionBrowser()
-      const inspection = await inspectSite(url, { browser: await browser, screenshotDir, slug })
+      const inspection = await inspectSite(url, { browser: await getBrowser(), screenshotDir, slug })
       // A block page's features are the bot check's, not the site's
       if (inspection.blocked) return null
       return await scoreInspection(url, inspection)
@@ -95,8 +107,10 @@ export const createVisualScorer = ({ screenshotDir, concurrency = 2, scoreOption
   }
 
   const close = async (): Promise<void> => {
-    if (browser) await (await browser).close()
+    const launched = browser ? await browser.catch(() => null) : null
     browser = null
+    // Already gone after a crash: nothing to close
+    await launched?.close().catch(() => undefined)
   }
 
   return { score, close, costUsd: () => spent }

@@ -18,6 +18,7 @@ import {
   readContinuingCandidates,
   readExistingRun,
   scoreCandidate,
+  scoreCandidates,
   searchSplit,
   socialPageOf,
   splitRectangle,
@@ -292,5 +293,32 @@ describe('social pages', () => {
         ],
       })
     ).toEqual({ scoredCount: 1, pitchCount: 0, unreachableCount: 4, deadSiteCount: 2, socialPageCount: 1, blockedCount: 1 })
+  })
+})
+
+describe('a candidate that errors', () => {
+  it('is reported and left unscored for --resume, and the rest of the run carries on', async () => {
+    const errors: string[] = []
+    const { ranked, unreachable } = await scoreCandidates(
+      [
+        { ...knownCandidate, name: 'Crashes', placeId: 'crash-1', website: 'https://crash.example.com' },
+        { ...knownCandidate, name: 'Fine', placeId: 'fine-1', website: 'https://fine.example.com' },
+      ],
+      {
+        fetchPage: async (url) => {
+          if (url.includes('crash')) throw new Error('browser.newPage: Target page, context or browser has been closed')
+          return loaded(url)
+        },
+        fetchSnapshots: async () => [],
+        fetchPsi: async () => null,
+        onProgress: ({ error }) => {
+          if (error) errors.push(error)
+        },
+      }
+    )
+
+    expect(ranked.map(({ placeId }) => placeId)).toEqual(['fine-1'])
+    expect(unreachable).toEqual([])
+    expect(errors).toEqual(['browser.newPage: Target page, context or browser has been closed'])
   })
 })
