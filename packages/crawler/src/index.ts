@@ -1,7 +1,7 @@
 // Site crawler: discovers and fetches all pages on a target site
 
 export { crawl } from './crawler.js'
-export { resolvePlaywrightHeadless } from './playwright-fetcher.js'
+export { browserDiscoveryFetch, closeBrowser, resolvePlaywrightHeadless } from './playwright-fetcher.js'
 export { sampleRenderedColors } from './rendered-colors.js'
 export type { ColorSample } from './rendered-colors.js'
 export { staticFetch } from './static-fetcher.js'

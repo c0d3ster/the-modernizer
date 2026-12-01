@@ -1,5 +1,7 @@
 import { type Browser, chromium } from 'playwright'
 
+import type { DiscoveryFetchResult } from './discovery-fetcher.js'
+
 let browser: Browser | null = null
 let launching: Promise<Browser> | null = null
 let launchedHeadless: boolean | null = null
@@ -51,7 +53,22 @@ const getBrowser = async (headless: boolean): Promise<Browser> => {
   return launching
 }
 
+// Discovery's own browser: full Chromium in new headless mode (channel 'chromium'). The default
+// headless shell is fingerprinted by some hosts, which drop its connection with an HTTP/2
+// protocol error while a regular browser loads the page.
+let discoveryBrowser: Promise<Browser> | null = null
+
+const getDiscoveryBrowser = (): Promise<Browser> => {
+  const executablePath = process.env.MODERNIZER_CHROMIUM_PATH
+  discoveryBrowser ??= chromium.launch(executablePath ? { headless: true, executablePath } : { headless: true, channel: 'chromium' })
+  return discoveryBrowser
+}
+
 export const closeBrowser = async (): Promise<void> => {
+  if (discoveryBrowser) {
+    await (await discoveryBrowser).close()
+    discoveryBrowser = null
+  }
   if (launching) await launching
   if (browser) {
     await browser.close()
@@ -80,6 +97,32 @@ export const playwrightFetch = async (
     return { html, statusCode, finalUrl }
   } catch {
     return null
+  } finally {
+    await page.close()
+  }
+}
+
+// Lead discovery's second try for a homepage the plain fetch couldn't get: some hosts drop or
+// refuse any client that doesn't look like a browser. Always headless (it runs inside a scoring
+// batch), in new headless mode. Reports failures like discoveryFetch, so the caller can tell a
+// bot check from a dead site.
+export const browserDiscoveryFetch = async (url: string): Promise<DiscoveryFetchResult> => {
+  const b = await getDiscoveryBrowser()
+  // No user agent override: a UA that disagrees with the real browser build is itself a bot signal
+  const page = await b.newPage()
+  try {
+    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    // Script-built pages fill in after DOMContentLoaded; give them a moment, but don't wait
+    // for every analytics beacon the way networkidle would
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined)
+    const html = await page.content()
+    const status = response?.status() ?? 200
+    if (status >= 400) return { failure: 'status', status, detail: html.slice(0, 2000) }
+    return { html, statusCode: status, finalUrl: page.url() }
+  } catch (err) {
+    const message = (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? ''
+    if (/Timeout/i.test(message)) return { failure: 'timeout', status: null, detail: 'browser: no load within 30s' }
+    return { failure: /ERR_CERT|SSL/i.test(message) ? 'tls' : 'network', status: null, detail: `browser: ${message}` }
   } finally {
     await page.close()
   }

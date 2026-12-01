@@ -6,7 +6,7 @@ import type { StaticFetchResult } from './static-fetcher.js'
 // returning null, so a dead site and a bot check can be told apart.
 
 // A browser user agent: Wix and other hosts answer a self-identified bot with 403 or 429
-const BROWSER_USER_AGENT =
+export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
 const FETCH_TIMEOUT_MS = 30000
