@@ -768,6 +768,8 @@ export interface ScoringProgress {
   total: number
   scored: ScoredCandidate | null
   unreachable: UnreachableCandidate | null
+  // Set when scoring this candidate threw: it's left unscored for --resume, not written
+  error: string | null
 }
 
 // A candidate whose site couldn't be scored, and why
@@ -871,17 +873,23 @@ export const scoreCandidates = async (
   const { concurrency = DEFAULT_SCORING_CONCURRENCY, onProgress } = options
   let completed = 0
 
+  // One candidate's unexpected error (a crashed browser, say) doesn't end the run: it's reported
+  // and left unscored, so --resume tries it again
   const results = await mapWithConcurrency(candidates, concurrency, async (candidate) => {
-    const result = await scoreCandidate(candidate, options)
+    const outcome = await scoreCandidate(candidate, options).then(
+      (result) => ({ result, error: null }),
+      (err: unknown) => ({ result: null, error: err instanceof Error ? (err.message.split('\n')[0] ?? '') : String(err) })
+    )
     completed++
-    const unreachable = isUnreachable(result) ? result : null
-    const scored = isUnreachable(result) ? null : result
-    onProgress?.({ candidate, completed, total: candidates.length, scored, unreachable })
+    const { result, error } = outcome
+    const unreachable = result && isUnreachable(result) ? result : null
+    const scored = result && !isUnreachable(result) ? result : null
+    onProgress?.({ candidate, completed, total: candidates.length, scored, unreachable, error })
     return result
   })
 
-  const scored = results.flatMap((result) => (isUnreachable(result) ? [] : [result]))
-  const unreachable = results.flatMap((result) => (isUnreachable(result) ? [result] : []))
+  const scored = results.flatMap((result) => (result && !isUnreachable(result) ? [result] : []))
+  const unreachable = results.flatMap((result) => (result && isUnreachable(result) ? [result] : []))
 
   return { ranked: rankCandidates(scored), unreachable }
 }
@@ -1857,10 +1865,10 @@ const planFresh = async (opts: CliOptions, knownLeadFilters: KnownLeadFilter[], 
   return { outDir: opts.outDir, toScore, existing: EMPTY_RUN, summary }
 }
 
-const describeOutcome = ({ scored, unreachable }: Pick<ScoringProgress, 'scored' | 'unreachable'>): string => {
+const describeOutcome = ({ scored, unreachable, error }: Pick<ScoringProgress, 'scored' | 'unreachable' | 'error'>): string => {
   if (scored) return `score ${roundScore(scored.score)}${scored.pitch ? ' (pitch)' : ''}`
   if (unreachable) return `${unreachable.siteStatus} (${unreachable.detail.slice(0, 80)})`
-  return 'no result'
+  return `error, left for --resume (${(error ?? 'no result').slice(0, 80)})`
 }
 
 const loadCandidates = async (
@@ -1937,10 +1945,10 @@ program.action(async (opts: CliOptions): Promise<void> => {
       concurrency,
       ...(opts.browserRetry && { fetchInBrowser: browserDiscoveryFetch }),
       ...(visualScorer && { scoreVisual: visualScorer.score }),
-      onProgress: ({ candidate, completed, total, scored, unreachable }): void => {
+      onProgress: ({ candidate, completed, total, scored, unreachable, error }): void => {
         const result = scored ?? unreachable
         if (result) writer.add(result)
-        process.stderr.write(`[${completed}/${total}] ${candidate.name}: ${describeOutcome({ scored, unreachable })}\n`)
+        process.stderr.write(`[${completed}/${total}] ${candidate.name}: ${describeOutcome({ scored, unreachable, error })}\n`)
       },
     }).finally(async () => {
       await visualScorer?.close()

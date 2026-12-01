@@ -1,4 +1,4 @@
-import { type Browser, chromium } from 'playwright'
+import { type Browser, type Page, chromium } from 'playwright'
 
 import type { DiscoveryFetchResult } from './discovery-fetcher.js'
 
@@ -58,7 +58,15 @@ const getBrowser = async (headless: boolean): Promise<Browser> => {
 // protocol error while a regular browser loads the page.
 let discoveryBrowser: Promise<Browser> | null = null
 
-const getDiscoveryBrowser = (): Promise<Browser> => {
+// Relaunches when the browser has crashed or been closed, so one lost browser doesn't fail every
+// later fetch in a long run. Only the first caller to notice replaces it.
+const getDiscoveryBrowser = async (): Promise<Browser> => {
+  const current = discoveryBrowser
+  if (current) {
+    const launched = await current.catch(() => null)
+    if (launched?.isConnected()) return launched
+    if (discoveryBrowser === current) discoveryBrowser = null
+  }
   const executablePath = process.env.MODERNIZER_CHROMIUM_PATH
   discoveryBrowser ??= chromium.launch(executablePath ? { headless: true, executablePath } : { headless: true, channel: 'chromium' })
   return discoveryBrowser
@@ -66,8 +74,9 @@ const getDiscoveryBrowser = (): Promise<Browser> => {
 
 export const closeBrowser = async (): Promise<void> => {
   if (discoveryBrowser) {
-    await (await discoveryBrowser).close()
+    const launched = await discoveryBrowser.catch(() => null)
     discoveryBrowser = null
+    await launched?.close().catch(() => undefined)
   }
   if (launching) await launching
   if (browser) {
@@ -107,10 +116,10 @@ export const playwrightFetch = async (
 // batch), in new headless mode. Reports failures like discoveryFetch, so the caller can tell a
 // bot check from a dead site.
 export const browserDiscoveryFetch = async (url: string): Promise<DiscoveryFetchResult> => {
-  const b = await getDiscoveryBrowser()
-  // No user agent override: a UA that disagrees with the real browser build is itself a bot signal
-  const page = await b.newPage()
+  let page: Page | null = null
   try {
+    // No user agent override: a UA that disagrees with the real browser build is itself a bot signal
+    page = await (await getDiscoveryBrowser()).newPage()
     const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
     // Script-built pages fill in after DOMContentLoaded; give them a moment, but don't wait
     // for every analytics beacon the way networkidle would
@@ -124,6 +133,7 @@ export const browserDiscoveryFetch = async (url: string): Promise<DiscoveryFetch
     if (/Timeout/i.test(message)) return { failure: 'timeout', status: null, detail: 'browser: no load within 30s' }
     return { failure: /ERR_CERT|SSL/i.test(message) ? 'tls' : 'network', status: null, detail: `browser: ${message}` }
   } finally {
-    await page.close()
+    // The browser may already be gone; nothing to clean up then
+    await page?.close().catch(() => undefined)
   }
 }
