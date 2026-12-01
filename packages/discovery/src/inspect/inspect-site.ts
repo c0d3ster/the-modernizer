@@ -43,8 +43,12 @@ export interface InspectSiteOptions {
  * Launches the headless Chromium used for inspection. Set MODERNIZER_CHROMIUM_PATH (or pass
  * executablePath) when the Chromium build Playwright expects isn't installed.
  */
-export const launchInspectionBrowser = ({ executablePath }: { executablePath?: string } = {}): Promise<Browser> =>
-  chromium.launch({ headless: true, executablePath: executablePath ?? process.env.MODERNIZER_CHROMIUM_PATH })
+// Full Chromium in new headless mode (channel 'chromium') unless a build is pinned: some hosts
+// fingerprint the default headless shell and drop its connection
+export const launchInspectionBrowser = ({ executablePath }: { executablePath?: string } = {}): Promise<Browser> => {
+  const pinned = executablePath ?? process.env.MODERNIZER_CHROMIUM_PATH
+  return chromium.launch(pinned ? { headless: true, executablePath: pinned } : { headless: true, channel: 'chromium' })
+}
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err)).split('\n')[0]?.slice(0, 140) ?? ''
 

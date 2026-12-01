@@ -14,7 +14,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { Command } from 'commander'
-import { discoveryFetch } from '@modernizer/crawler'
+import { browserDiscoveryFetch, closeBrowser, discoveryFetch } from '@modernizer/crawler'
 import type { DiscoveryFetchResult, PageFetchFailure, StaticFetchResult } from '@modernizer/crawler'
 import {
   computeFinalScore,
@@ -67,6 +67,13 @@ const PLACES_FIELD_MASK = [
 const PAGE_DELAY_MS = 250
 const PAGE_SIZE = 20
 const MAX_PAGES_PER_QUERY = 3
+// Text Search's hard limit per query
+export const MAX_RESULTS_PER_QUERY = PAGE_SIZE * MAX_PAGES_PER_QUERY
+
+// Whether a query hit the cap. Re-checked from the result count when reading older run summaries,
+// whose truncated flag missed queries that returned exactly 60.
+export const isCapped = ({ resultCount, truncated }: { resultCount: number; truncated: boolean }): boolean =>
+  truncated || resultCount >= MAX_RESULTS_PER_QUERY
 const MIN_REVIEW_COUNT = 5
 const MAX_REVIEW_COUNT = 500
 
@@ -199,10 +206,22 @@ const mapTextSearchPlace = (
   longitude: place.location?.longitude ?? null,
 })
 
+export interface LatLng {
+  latitude: number
+  longitude: number
+}
+
+// Places API (New) locationRestriction rectangle: results must fall inside it
+export interface Rectangle {
+  low: LatLng
+  high: LatLng
+}
+
 const fetchTextSearchPage = async (
   query: string,
   pageToken: string | undefined,
-  { apiKey, fetchImpl = fetch, onRequest }: PlacesFetchOptions
+  { apiKey, fetchImpl = fetch, onRequest }: PlacesFetchOptions,
+  restriction?: Rectangle
 ): Promise<{ results: RawPlaceResult[]; nextPageToken: string | null }> => {
   if (!apiKey) throw new Error('GOOGLE_PLACES_API_KEY is not set')
 
@@ -218,6 +237,7 @@ const fetchTextSearchPage = async (
     body: JSON.stringify({
       textQuery: query,
       pageSize: PAGE_SIZE,
+      ...(restriction ? { locationRestriction: { rectangle: restriction } } : {}),
       ...(pageToken ? { pageToken } : {}),
     }),
     signal: AbortSignal.timeout(30000),
@@ -240,8 +260,10 @@ const fetchTextSearchPage = async (
 
 export interface QueryPages {
   results: RawPlaceResult[]
-  // A next page token remained after the last allowed page: the query has more results
-  // than it returned and needs a finer split
+  // Google has more than it returned, so the query needs a finer split: it returned the full
+  // MAX_RESULTS_PER_QUERY (Google stops issuing page tokens at the cap, so a full 60 is the only
+  // sign), or a page token was still offered after the last allowed page (pages can come back
+  // part-full, so this happens under 60 too)
   truncated: boolean
 }
 
@@ -250,7 +272,8 @@ export interface QueryPages {
 // so a narrow (e.g. per-ZIP) query doesn't pay for pages that can't hold results.
 export const fetchAllPagesForQuery = async (
   query: string,
-  options: PlacesFetchOptions
+  options: PlacesFetchOptions,
+  restriction?: Rectangle
 ): Promise<QueryPages> => {
   const results: RawPlaceResult[] = []
   let pageToken: string | undefined
@@ -258,13 +281,13 @@ export const fetchAllPagesForQuery = async (
 
   do {
     await textSearchRateLimit()
-    const page = await fetchTextSearchPage(query, pageToken, options)
+    const page = await fetchTextSearchPage(query, pageToken, options, restriction)
     results.push(...page.results)
     pageToken = page.results.length ? (page.nextPageToken ?? undefined) : undefined
     pagesFetched += 1
   } while (pageToken && pagesFetched < MAX_PAGES_PER_QUERY)
 
-  return { results, truncated: Boolean(pageToken) }
+  return { results, truncated: isCapped({ resultCount: results.length, truncated: Boolean(pageToken) }) }
 }
 
 export const dedupeByPlaceId = <T extends { placeId: string }>(records: T[]): T[] => {
@@ -358,6 +381,10 @@ export interface QueryCoverage {
   area: string
   resultCount: number
   truncated: boolean
+  // A rectangle query from --expand-truncated
+  split?: boolean
+  // A capped query --expand-truncated already split, so it isn't split again
+  expanded?: boolean
 }
 
 export interface DiscoveryResult {
@@ -418,40 +445,7 @@ export const runDiscovery = async (
 
   // Neighboring ZIPs overlap, so the same place can come back from several queries
   const deduped = dedupeByPlaceId(allRaw)
-  const { continuing: continuingRaw, greenfield: greenfieldRaw, filteredCount } = routeStage2(deduped)
-
-  const continuing = continuingRaw.map(
-    (record): ContinuingCandidate => ({
-      name: record.name,
-      website: record.website ?? '',
-      placeId: record.placeId,
-      reviewCount: record.reviewCount,
-      rating: record.rating,
-      phone: record.phone,
-      address: record.address,
-      city: config.city,
-      state: config.state,
-      vertical: record.vertical,
-      latitude: record.latitude,
-      longitude: record.longitude,
-    })
-  )
-
-  const greenfield = greenfieldRaw.map(
-    (record): GreenfieldLead => ({
-      businessName: record.name,
-      phone: record.phone,
-      address: record.address,
-      city: config.city,
-      state: config.state,
-      vertical: record.vertical,
-      reviewCount: record.reviewCount,
-      rating: record.rating,
-      placeId: record.placeId,
-      latitude: record.latitude,
-      longitude: record.longitude,
-    })
-  )
+  const { continuing, greenfield, filteredCount } = routeToLeads(deduped, config)
 
   return {
     continuing,
@@ -463,6 +457,55 @@ export const runDiscovery = async (
     dedupedCount: deduped.length,
     filteredCount,
   }
+}
+
+export interface RoutedLeads {
+  continuing: ContinuingCandidate[]
+  greenfield: GreenfieldLead[]
+  filteredCount: number
+}
+
+// Stage 2 routing, then the row shapes; city and state label every row
+export const routeToLeads = (
+  records: RawPlaceResultWithVertical[],
+  { city, state }: { city: string; state: string }
+): RoutedLeads => {
+  const { continuing: continuingRaw, greenfield: greenfieldRaw, filteredCount } = routeStage2(records)
+
+  const continuing = continuingRaw.map(
+    (record): ContinuingCandidate => ({
+      name: record.name,
+      website: record.website ?? '',
+      placeId: record.placeId,
+      reviewCount: record.reviewCount,
+      rating: record.rating,
+      phone: record.phone,
+      address: record.address,
+      city,
+      state,
+      vertical: record.vertical,
+      latitude: record.latitude,
+      longitude: record.longitude,
+    })
+  )
+
+  const greenfield = greenfieldRaw.map(
+    (record): GreenfieldLead => ({
+      businessName: record.name,
+      phone: record.phone,
+      address: record.address,
+      city,
+      state,
+      vertical: record.vertical,
+      reviewCount: record.reviewCount,
+      rating: record.rating,
+      placeId: record.placeId,
+      latitude: record.latitude,
+      longitude: record.longitude,
+    })
+  )
+
+  return { continuing, greenfield, filteredCount }
 }
 
 const csvEscape = (value: string | number | boolean): string => {
@@ -592,35 +635,69 @@ const settle = (
  * A thin page still counts: a small site is a site to score. When neither fetch gives the
  * business's page, says why (dead, parked or blocked) instead of dropping it.
  */
+// A plain-fetch failure a real browser might get past: a dropped or reset connection, a
+// timeout, a bot check. Not a DNS miss or a definite HTTP error like a 404.
+const DNS_FAILURE = /ENOTFOUND|EAI_AGAIN/
+export const worthBrowserRetry = (failures: PageFetchFailure[]): boolean =>
+  failures.every(({ failure, status, detail }) => {
+    if (failure === 'network' && DNS_FAILURE.test(detail)) return false
+    if (status !== null && failure === 'status') return classifyPageFailure({ failure, status, detail }).siteStatus === 'blocked'
+    return failure !== 'non_html'
+  })
+
+/**
+ * Fetches the homepage with a plain GET, then, if that fails in a way a firewall could cause,
+ * loads it once in a headless browser (`fetchInBrowser`) before calling the site dead or blocked.
+ */
 export const fetchHomepage = async (
   website: string,
-  fetchPage: PageFetcher = discoveryFetch
+  fetchPage: PageFetcher = discoveryFetch,
+  fetchInBrowser?: PageFetcher
 ): Promise<HomepageResult> => {
+  const plain = await fetchHomepagePlain(website, fetchPage)
+  if (!plain.failures.length || !fetchInBrowser || !worthBrowserRetry(plain.failures)) return plain.result
+
+  const browser = settle(await fetchInBrowser(withScheme(website)))
+  if (browser.page) {
+    const { html, finalUrl } = browser.page
+    return classifyLoadedPage(html) ?? { html, url: finalUrl, noSsl: !/^https:\/\//i.test(finalUrl) }
+  }
+  const browserProblem = classifyPageFailure(browser.failure)
+  return browserProblem.siteStatus === 'blocked' ? browserProblem : plain.result
+}
+
+const fetchHomepagePlain = async (
+  website: string,
+  fetchPage: PageFetcher
+): Promise<{ result: HomepageResult; failures: PageFetchFailure[] }> => {
   const httpsUrl = withScheme(website).replace(/^http:\/\//i, 'https://')
 
+  // A page that loaded has no failures to retry, even when it's a parked lander
   const https = settle(await fetchPage(httpsUrl))
   if (https.page) {
-    return classifyLoadedPage(https.page.html) ?? { html: https.page.html, url: https.page.finalUrl, noSsl: false }
+    const result = classifyLoadedPage(https.page.html) ?? { html: https.page.html, url: https.page.finalUrl, noSsl: false }
+    return { result, failures: [] }
   }
 
   const http = settle(await fetchPage(httpsUrl.replace(/^https:\/\//i, 'http://')))
   if (http.page) {
-    return (
-      classifyLoadedPage(http.page.html) ?? {
-        html: http.page.html,
-        url: http.page.finalUrl,
-        noSsl: !/^https:\/\//i.test(http.page.finalUrl),
-      }
-    )
+    const result = classifyLoadedPage(http.page.html) ?? {
+      html: http.page.html,
+      url: http.page.finalUrl,
+      noSsl: !/^https:\/\//i.test(http.page.finalUrl),
+    }
+    return { result, failures: [] }
   }
+  const failures = [https.failure, http.failure]
 
   // A bot check on either probe outranks everything (the site may be fine); after that, a probe
   // the server answered (say an http 404) says more than a TLS or network error on the other
   const httpsProblem = classifyPageFailure(https.failure)
   const httpProblem = classifyPageFailure(http.failure)
-  if (httpsProblem.siteStatus === 'blocked') return httpsProblem
-  if (httpProblem.siteStatus === 'blocked') return httpProblem
-  return https.failure.status === null && http.failure.status !== null ? httpProblem : httpsProblem
+  if (httpsProblem.siteStatus === 'blocked') return { result: httpsProblem, failures }
+  if (httpProblem.siteStatus === 'blocked') return { result: httpProblem, failures }
+  const result = https.failure.status === null && http.failure.status !== null ? httpProblem : httpsProblem
+  return { result, failures }
 }
 
 // Places website URIs often carry tracking params (e.g. `?utm_source=gmb`), and Wayback
@@ -654,6 +731,8 @@ export interface ScoredCandidate extends ContinuingCandidate {
 
 export interface ScoringOptions {
   fetchPage?: PageFetcher
+  // Second try in a headless browser for sites that drop or block a plain fetch
+  fetchInBrowser?: PageFetcher
   fetchSnapshots?: (url: string) => Promise<CdxSnapshot[]>
   fetchPsi?: (url: string) => Promise<PsiScoreResult | null>
   // Screenshots the site and scores it with Claude; omitted = no visual score
@@ -692,6 +771,7 @@ export const scoreCandidate = async (
   candidate: ContinuingCandidate,
   {
     fetchPage = discoveryFetch,
+    fetchInBrowser,
     fetchSnapshots = fetchCdxSnapshots,
     fetchPsi = fetchPsiScore,
     scoreVisual,
@@ -699,7 +779,7 @@ export const scoreCandidate = async (
   }: ScoringOptions = {}
 ): Promise<ScoredCandidate | UnreachableCandidate> => {
   // Stage 3: plain GET + static signals (SSL, viewport, staleness, etc.)
-  const homepage = await fetchHomepage(candidate.website, fetchPage)
+  const homepage = await fetchHomepage(candidate.website, fetchPage, fetchInBrowser)
   if (isSiteProblem(homepage)) return { ...candidate, ...homepage }
 
   const staleness = await computeStaleness(toWaybackLookupUrl(homepage.url), homepage.html, {
@@ -976,6 +1056,8 @@ export const runSummaryFileSchema = z.object({
         area: z.string(),
         resultCount: z.number(),
         truncated: z.boolean(),
+        split: z.boolean().optional(),
+        expanded: z.boolean().optional(),
       })
     )
     .nullable()
@@ -1263,6 +1345,221 @@ export const skipKnownLeads = async (
 }
 
 // ---------------------------------------------------------------------------
+// Expanding capped queries: Text Search stops at 60 results (3 pages), so a capped query is
+// re-run over the quarters of the area its results span, and each quarter that still caps is
+// split again, up to MAX_SPLIT_DEPTH
+// ---------------------------------------------------------------------------
+
+// 4 then 16 rectangles: at most 20 queries (60 requests) per capped query
+export const MAX_SPLIT_DEPTH = 2
+
+// The box around the points, padded so places just past the outermost result are searched too
+export const boundingBox = (points: LatLng[], padding = 0.1): Rectangle | null => {
+  if (!points.length) return null
+  const lats = points.map(({ latitude }) => latitude)
+  const lngs = points.map(({ longitude }) => longitude)
+  const [minLat, maxLat, minLng, maxLng] = [Math.min(...lats), Math.max(...lats), Math.min(...lngs), Math.max(...lngs)]
+  // A floor so a single point or a straight line still makes a searchable box (~0.5 km)
+  const latPad = Math.max((maxLat - minLat) * padding, 0.005)
+  const lngPad = Math.max((maxLng - minLng) * padding, 0.005)
+  return {
+    low: { latitude: minLat - latPad, longitude: minLng - lngPad },
+    high: { latitude: maxLat + latPad, longitude: maxLng + lngPad },
+  }
+}
+
+export const splitRectangle = ({ low, high }: Rectangle): Rectangle[] => {
+  const midLat = (low.latitude + high.latitude) / 2
+  const midLng = (low.longitude + high.longitude) / 2
+  return [
+    { low, high: { latitude: midLat, longitude: midLng } },
+    { low: { latitude: low.latitude, longitude: midLng }, high: { latitude: midLat, longitude: high.longitude } },
+    { low: { latitude: midLat, longitude: low.longitude }, high: { latitude: high.latitude, longitude: midLng } },
+    { low: { latitude: midLat, longitude: midLng }, high },
+  ]
+}
+
+const describeRectangle = ({ low, high }: Rectangle): string =>
+  `${low.latitude.toFixed(4)},${low.longitude.toFixed(4)} to ${high.latitude.toFixed(4)},${high.longitude.toFixed(4)}`
+
+export interface SplitSearch {
+  raw: RawPlaceResultWithVertical[]
+  queries: QueryCoverage[]
+  failedQueries: string[]
+  // Rectangles that still hit the cap at MAX_SPLIT_DEPTH
+  stillTruncated: string[]
+}
+
+// Searches `vertical` in each quarter of `rectangle`, splitting a quarter again while it caps
+export const searchSplit = async (
+  vertical: string,
+  rectangle: Rectangle,
+  options: PlacesFetchOptions,
+  depth = 1
+): Promise<SplitSearch> => {
+  const found: SplitSearch = { raw: [], queries: [], failedQueries: [], stillTruncated: [] }
+  for (const quarter of splitRectangle(rectangle)) {
+    const area = describeRectangle(quarter)
+    const label = `${vertical} in ${area}`
+    try {
+      const { results, truncated } = await fetchAllPagesForQuery(vertical, options, quarter)
+      found.raw.push(...results.map((result) => ({ ...result, vertical })))
+      found.queries.push({ query: label, vertical, area, resultCount: results.length, truncated, split: true })
+      if (!truncated) continue
+      if (depth >= MAX_SPLIT_DEPTH) {
+        found.stillTruncated.push(label)
+        continue
+      }
+      const deeper = await searchSplit(vertical, quarter, options, depth + 1)
+      found.raw.push(...deeper.raw)
+      found.queries.push(...deeper.queries)
+      found.failedQueries.push(...deeper.failedQueries)
+      found.stillTruncated.push(...deeper.stillTruncated)
+    } catch (err) {
+      found.failedQueries.push(label)
+      process.stderr.write(`Skipping query "${label}": ${err instanceof Error ? err.message : String(err)}\n`)
+    }
+  }
+  return found
+}
+
+interface KnownPlace extends Partial<LatLng> {
+  placeId: string
+  vertical: string
+}
+
+// Places a run folder already has (its scoring input and greenfield leads), with coordinates
+const readKnownPlaces = async (dir: string): Promise<KnownPlace[]> => {
+  const continuing = await readContinuingCandidates(path.join(dir, CONTINUING_CANDIDATES_FILE))
+  const greenfieldText = await readOptionalText(path.join(dir, GREENFIELD_LEADS_FILE))
+  const [header, ...rows] = greenfieldText === null ? [] : parseCsvRecords(greenfieldText)
+  const column = (name: string): number => header?.indexOf(name) ?? -1
+  const greenfield = rows.map((cells): KnownPlace => {
+    const latitude = Number(cells[column('latitude')])
+    const longitude = Number(cells[column('longitude')])
+    return {
+      placeId: cells[column('place_id')] ?? '',
+      vertical: cells[column('vertical')] ?? '',
+      ...(cells[column('latitude')] && Number.isFinite(latitude) ? { latitude } : {}),
+      ...(cells[column('longitude')] && Number.isFinite(longitude) ? { longitude } : {}),
+    }
+  })
+  const fromContinuing = continuing.map(
+    ({ placeId, vertical, latitude, longitude }): KnownPlace => ({
+      placeId,
+      vertical,
+      ...(latitude !== null ? { latitude } : {}),
+      ...(longitude !== null ? { longitude } : {}),
+    })
+  )
+  return [...fromContinuing, ...greenfield]
+}
+
+const hasCoordinates = (place: KnownPlace): place is KnownPlace & LatLng =>
+  place.latitude !== undefined && place.longitude !== undefined
+
+export interface Expansion {
+  summary: RunSummary
+  newContinuing: ContinuingCandidate[]
+  newGreenfield: GreenfieldLead[]
+  placesRequests: number
+}
+
+/**
+ * Re-runs a finished run's capped queries split by area, and adds the places the folder doesn't
+ * already have to continuing-candidates.json and greenfield-leads.csv, so --resume scores them.
+ * Known places are this folder's own; the c0d3ster lookup can replace that later.
+ */
+export const expandTruncatedQueries = async (dir: string, options: PlacesFetchOptions = {}): Promise<Expansion> => {
+  const summary = await readRunSummaryFile(dir)
+  if (!summary?.queries || summary.city === null || summary.state === null) {
+    throw new Error(`--expand-truncated needs ${RUN_SUMMARY_FILE} from a run that ran discovery in ${dir}`)
+  }
+  // From each query's count, not the stored list, which older runs got wrong for full-60 queries.
+  // Split queries from an earlier expansion are left alone: they only split to MAX_SPLIT_DEPTH.
+  const truncated = summary.queries
+    .filter((query) => !query.split && !query.expanded && isCapped(query))
+    .map(({ query }) => query)
+  const known = await readKnownPlaces(dir)
+  const knownIds = new Set(known.map(({ placeId }) => placeId))
+
+  let placesRequests = 0
+  const fetchOptions: PlacesFetchOptions = {
+    ...options,
+    apiKey: options.apiKey ?? process.env['GOOGLE_PLACES_API_KEY'],
+    onRequest: (): void => {
+      placesRequests += 1
+      options.onRequest?.()
+    },
+  }
+
+  const searches: SplitSearch[] = []
+  const expanded: string[] = []
+  for (const query of truncated) {
+    const vertical = summary.queries.find((coverage) => coverage.query === query)?.vertical
+    // The box of what this vertical already found in the run; Text Search ranks places near
+    // the area first, so the capped 60 sit inside the area searched
+    const box = boundingBox(known.filter((place) => place.vertical === vertical).filter(hasCoordinates))
+    if (!vertical || !box) {
+      process.stderr.write(`Can't expand "${query}": no ${vertical ?? 'vertical'} results with coordinates\n`)
+      continue
+    }
+    process.stdout.write(`Expanding "${query}" over ${describeRectangle(box)}\n`)
+    searches.push(await searchSplit(vertical, box, fetchOptions))
+    expanded.push(query)
+  }
+
+  const raw = searches.flatMap(({ raw: found }) => found)
+  const fresh = dedupeByPlaceId(raw).filter(({ placeId }) => !knownIds.has(placeId))
+  const routed = routeToLeads(fresh, { city: summary.city, state: summary.state })
+  const { coverage } = summary
+  const updated: RunSummary = {
+    ...summary,
+    scoringComplete: !routed.continuing.length && summary.scoringComplete,
+    coverage: {
+      ...coverage,
+      foundCount: (coverage.foundCount ?? 0) + raw.length,
+      dedupedCount: (coverage.dedupedCount ?? 0) + fresh.length,
+      filteredCount: (coverage.filteredCount ?? 0) + routed.filteredCount,
+      truncatedQueries: [
+        ...truncated.filter((query) => !expanded.includes(query)),
+        ...searches.flatMap(({ stillTruncated }) => stillTruncated),
+      ],
+      failedQueries: [...(coverage.failedQueries ?? []), ...searches.flatMap(({ failedQueries }) => failedQueries)],
+    },
+    queries: [
+      ...summary.queries.map((query) => (expanded.includes(query.query) ? { ...query, expanded: true } : query)),
+      ...searches.flatMap(({ queries }) => queries),
+    ],
+  }
+
+  await appendNewPlaces(dir, routed)
+  await writeFileSafely(path.join(dir, RUN_SUMMARY_FILE), JSON.stringify(updated, null, 2) + '\n')
+  return { summary: updated, newContinuing: routed.continuing, newGreenfield: routed.greenfield, placesRequests }
+}
+
+const appendNewPlaces = async (dir: string, { continuing, greenfield }: RoutedLeads): Promise<void> => {
+  const continuingPath = path.join(dir, CONTINUING_CANDIDATES_FILE)
+  const existing = await readContinuingCandidates(continuingPath)
+  await writeFileSafely(continuingPath, JSON.stringify([...existing, ...continuing], null, 2))
+
+  const greenfieldPath = path.join(dir, GREENFIELD_LEADS_FILE)
+  const greenfieldText = await readOptionalText(greenfieldPath)
+  const csv = greenfieldLeadsToCsv(greenfield)
+  if (greenfieldText === null) {
+    await writeFileSafely(greenfieldPath, csv)
+    return
+  }
+  // The header is one line; the rows after it can hold quoted newlines, so cut at the first one
+  const headerEnd = csv.indexOf('\n') + 1
+  if (!greenfieldText.startsWith(csv.slice(0, headerEnd))) {
+    throw new Error(`${greenfieldPath} has older columns; re-run discovery instead of expanding it`)
+  }
+  if (!greenfield.length) return
+  await writeFileSafely(greenfieldPath, greenfieldText.trimEnd() + '\n' + csv.slice(headerEnd))
+}
+
+// ---------------------------------------------------------------------------
 // Writing results as they finish, and resuming a run
 // ---------------------------------------------------------------------------
 
@@ -1420,6 +1717,9 @@ interface CliOptions {
   outDir: string
   fromCandidates?: string
   resume?: string
+  expandTruncated?: boolean
+  // commander turns --no-browser-retry into browserRetry: false
+  browserRetry: boolean
   skipSeen?: string[]
   concurrency: string
   // commander turns --no-visual into visual: false
@@ -1450,6 +1750,11 @@ program
     `Finish a run folder: score every candidate not already in its ${CANDIDATES_FILE} (unreachable ones and any the run never got to) and merge the results in. No Places API cost; keeps the run's ranAt and Places counts`
   )
   .option(
+    '--expand-truncated',
+    `With --resume: re-run the queries that hit the 60-result cap split into smaller areas, add the new places to the run, and score them (a few dozen Places requests per capped query)`
+  )
+  .option('--no-browser-retry', "Don't retry sites that drop or block a plain fetch in a headless browser")
+  .option(
     '--skip-seen <dirs...>',
     `Earlier run folders; candidates whose place_id is in their ${CONTINUING_CANDIDATES_FILE}, ${GREENFIELD_LEADS_FILE} or ${UNREACHABLE_FILE} are not scored again`
   )
@@ -1475,6 +1780,16 @@ interface ScoringPlan {
 const planResume = async (dir: string, opts: CliOptions, knownLeadFilters: KnownLeadFilter[]): Promise<ScoringPlan> => {
   if (opts.fromCandidates || opts.city || opts.zips) {
     throw new Error('--resume reads the run folder; it does not take --from-candidates, --city or --zips')
+  }
+  if (opts.expandTruncated) {
+    const { newContinuing, newGreenfield, placesRequests, summary } = await expandTruncatedQueries(dir)
+    const stillCapped = summary.coverage.truncatedQueries ?? []
+    process.stdout.write(
+      `Expanded capped queries with ${placesRequests} Places request(s): ${newContinuing.length} new candidate(s), ` +
+        `${newGreenfield.length} new greenfield lead(s)` +
+        (stillCapped.length ? `; still capped: ${stillCapped.join(', ')}` : '') +
+        '\n'
+    )
   }
   const candidates = await readContinuingCandidates(path.join(dir, CONTINUING_CANDIDATES_FILE))
   const existing = await readExistingRun(dir)
@@ -1562,6 +1877,7 @@ program.action(async (opts: CliOptions): Promise<void> => {
       throw new Error('--concurrency must be a positive integer')
     }
 
+    if (opts.expandTruncated && !opts.resume) throw new Error('--expand-truncated works on a run folder: pass --resume <dir>')
     if (!opts.resume) await mkdir(opts.outDir, { recursive: true })
     const ranAt = new Date()
     // Read before loadCandidates, which may overwrite a seen folder's files, and so a bad
@@ -1589,13 +1905,17 @@ program.action(async (opts: CliOptions): Promise<void> => {
 
     await scoreCandidates(plan.toScore, {
       concurrency,
+      ...(opts.browserRetry && { fetchInBrowser: browserDiscoveryFetch }),
       ...(visualScorer && { scoreVisual: visualScorer.score }),
       onProgress: ({ candidate, completed, total, scored, unreachable }): void => {
         const result = scored ?? unreachable
         if (result) writer.add(result)
         process.stderr.write(`[${completed}/${total}] ${candidate.name}: ${describeOutcome({ scored, unreachable })}\n`)
       },
-    }).finally(() => visualScorer?.close())
+    }).finally(async () => {
+      await visualScorer?.close()
+      await closeBrowser()
+    })
 
     const summary = await writer.finish()
     const { coverage } = summary
