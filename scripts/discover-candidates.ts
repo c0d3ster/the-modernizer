@@ -9,13 +9,13 @@
 // Stage 4: PageSpeed Insights categories and build-quality audits when PSI_API_KEY is set, plus
 // the visual score (headless browser screenshots judged by Claude) when ANTHROPIC_API_KEY is set.
 // Stage 5: rank by the composite score ascending and write candidates.csv.
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { Command } from 'commander'
-import { staticFetch } from '@modernizer/crawler'
-import type { StaticFetchResult } from '@modernizer/crawler'
+import { discoveryFetch } from '@modernizer/crawler'
+import type { DiscoveryFetchResult, PageFetchFailure, StaticFetchResult } from '@modernizer/crawler'
 import {
   computeFinalScore,
   computeStaleness,
@@ -36,7 +36,13 @@ import type {
   StaticV2Result,
   VisualOutcome,
 } from '@modernizer/discovery'
-import { CANDIDATE_SCORE_COLUMNS, CSV_LIST_SEPARATOR, parseCsvRecords } from '@modernizer/schema'
+import {
+  CANDIDATE_SCORE_COLUMNS,
+  CSV_LIST_SEPARATOR,
+  detectedProjectFeatureSchema,
+  parseCsvRecords,
+  searchAreaSchema,
+} from '@modernizer/schema'
 import type { DetectedProjectFeature, SearchArea } from '@modernizer/schema'
 import { z } from 'zod'
 
@@ -519,35 +525,99 @@ export interface HomepageFetch {
   noSsl: boolean
 }
 
+// Why a site with a website on Google can't be scored. None of these are dropped:
+// - dead: the site doesn't load (DNS, refused or broken connection, TLS, 4xx/5xx, not HTML).
+//   They need a new site, so they're leads like greenfield.
+// - parked: the domain loads a registrar or parking lander instead of the business. Same as dead.
+// - blocked: a bot check or rate limit answered instead. The site may be fine; review by hand.
+export const SITE_STATUSES = ['dead', 'parked', 'blocked'] as const
+export type SiteStatus = (typeof SITE_STATUSES)[number]
+
+export interface SiteProblem {
+  siteStatus: SiteStatus
+  detail: string
+}
+
+export type HomepageResult = HomepageFetch | SiteProblem
+
+export const isSiteProblem = (result: HomepageResult): result is SiteProblem => 'siteStatus' in result
+
+// A null page fetch (older fetchers) counts as a site that didn't load
+export type PageFetcher = (url: string) => Promise<DiscoveryFetchResult | null>
+
 const withScheme = (url: string): string => (/^https?:\/\//i.test(url) ? url : `https://${url}`)
+
+// Interstitials from bot-check vendors. Specific markers only: a contact form's reCAPTCHA is
+// not a block page.
+const CHALLENGE_PATTERN =
+  /cf-chl|challenge-platform|cf_chl_opt|<title>\s*(?:just a moment|attention required|access denied)|_Incapsula_Resource|px-captcha|sgcaptcha|ddos-guard|captcha-delivery\.com/i
+
+// Registrar and parking landers. l.cdn-fileserver.com/bping with vgd_ params is the
+// lander seen on pitarestaurantva.com.
+const PARKING_PATTERN =
+  /l\.cdn-fileserver\.com\/bping|[?&]vgd_[a-z]+=|sedoparking|parkingcrew|bodis\.com|parklogic|img1\.wsimg\.com\/parking-lander|parked free, courtesy of godaddy|this domain (?:name )?(?:may be |is )?for sale|buy this domain|domain is parked|hugedomains\.com|afternic\.com|dan\.com\/buy-domain|domainmarket\.com/i
+
+const BLOCKING_STATUSES = new Set([401, 403, 429])
+
+export const classifyPageFailure = (failure: PageFetchFailure): SiteProblem => {
+  const { failure: reason, status, detail } = failure
+  if (status !== null && (BLOCKING_STATUSES.has(status) || (status === 503 && CHALLENGE_PATTERN.test(detail)))) {
+    return { siteStatus: 'blocked', detail: `HTTP ${status}` }
+  }
+  if (reason === 'status') return { siteStatus: 'dead', detail: `HTTP ${status}` }
+  if (reason === 'non_html') return { siteStatus: 'dead', detail: `not HTML (${detail})` }
+  return { siteStatus: 'dead', detail: `${reason}: ${detail}` }
+}
+
+// A page that loaded but isn't the business's site
+export const classifyLoadedPage = (html: string): SiteProblem | null => {
+  if (PARKING_PATTERN.test(html)) return { siteStatus: 'parked', detail: 'parked domain lander' }
+  if (CHALLENGE_PATTERN.test(html)) return { siteStatus: 'blocked', detail: 'bot check page' }
+  return null
+}
+
+// Splits a page fetch into the loaded page or why it failed
+const settle = (
+  result: DiscoveryFetchResult | null
+): { page: StaticFetchResult; failure: null } | { page: null; failure: PageFetchFailure } => {
+  if (result === null) return { page: null, failure: { failure: 'network', status: null, detail: 'no response' } }
+  return 'failure' in result ? { page: null, failure: result } : { page: result, failure: null }
+}
 
 /**
  * Fetches a candidate's homepage, probing https first so `no_ssl` can be detected per the
  * doc ("https:// fetch fails or returns a cert error"). Falls back to http so the other
  * signals can still be scored on a site with no SSL. If the http fetch redirects back to
  * https, SSL does work and only the first probe failed, so `noSsl` stays false.
- * Returns null when neither fetch yields usable HTML (unreachable, non-2xx, or a page too
- * thin for staticFetch's visible-text threshold).
+ * A thin page still counts: a small site is a site to score. When neither fetch gives the
+ * business's page, says why (dead, parked or blocked) instead of dropping it.
  */
 export const fetchHomepage = async (
   website: string,
-  fetchPage: (url: string) => Promise<StaticFetchResult | null> = staticFetch
-): Promise<HomepageFetch | null> => {
+  fetchPage: PageFetcher = discoveryFetch
+): Promise<HomepageResult> => {
   const httpsUrl = withScheme(website).replace(/^http:\/\//i, 'https://')
 
-  const httpsResult = await fetchPage(httpsUrl)
-  if (httpsResult) {
-    return { html: httpsResult.html, url: httpsResult.finalUrl, noSsl: false }
+  const https = settle(await fetchPage(httpsUrl))
+  if (https.page) {
+    return classifyLoadedPage(https.page.html) ?? { html: https.page.html, url: https.page.finalUrl, noSsl: false }
   }
 
-  const httpResult = await fetchPage(httpsUrl.replace(/^https:\/\//i, 'http://'))
-  if (!httpResult) return null
-
-  return {
-    html: httpResult.html,
-    url: httpResult.finalUrl,
-    noSsl: !/^https:\/\//i.test(httpResult.finalUrl),
+  const http = settle(await fetchPage(httpsUrl.replace(/^https:\/\//i, 'http://')))
+  if (http.page) {
+    return (
+      classifyLoadedPage(http.page.html) ?? {
+        html: http.page.html,
+        url: http.page.finalUrl,
+        noSsl: !/^https:\/\//i.test(http.page.finalUrl),
+      }
+    )
   }
+
+  // A bot check on either probe outranks a dead http fallback: the site may be fine
+  const httpsProblem = classifyPageFailure(https.failure)
+  const httpProblem = classifyPageFailure(http.failure)
+  return httpProblem.siteStatus === 'blocked' ? httpProblem : httpsProblem
 }
 
 // Places website URIs often carry tracking params (e.g. `?utm_source=gmb`), and Wayback
@@ -580,7 +650,7 @@ export interface ScoredCandidate extends ContinuingCandidate {
 }
 
 export interface ScoringOptions {
-  fetchPage?: (url: string) => Promise<StaticFetchResult | null>
+  fetchPage?: PageFetcher
   fetchSnapshots?: (url: string) => Promise<CdxSnapshot[]>
   fetchPsi?: (url: string) => Promise<PsiScoreResult | null>
   // Screenshots the site and scores it with Claude; omitted = no visual score
@@ -595,13 +665,20 @@ export interface ScoringProgress {
   completed: number
   total: number
   scored: ScoredCandidate | null
+  unreachable: UnreachableCandidate | null
 }
+
+// A candidate whose site couldn't be scored, and why
+export interface UnreachableCandidate extends ContinuingCandidate, SiteProblem {}
+
+export const isUnreachable = (result: ScoredCandidate | UnreachableCandidate): result is UnreachableCandidate =>
+  'siteStatus' in result
 
 export interface ScoringResult {
   // Sorted by score ascending: lowest score = best modernization prospect.
   ranked: ScoredCandidate[]
-  // Candidates whose homepage couldn't be fetched at all, so they have no score.
-  unreachable: ContinuingCandidate[]
+  // Candidates whose site didn't load as the business's page: dead, parked or blocked
+  unreachable: UnreachableCandidate[]
 }
 
 // File-name-safe screenshot prefix, e.g. "Brant Plumbing & Heating" -> "brant-plumbing-heating"
@@ -611,16 +688,16 @@ export const candidateSlug = (name: string): string =>
 export const scoreCandidate = async (
   candidate: ContinuingCandidate,
   {
-    fetchPage = staticFetch,
+    fetchPage = discoveryFetch,
     fetchSnapshots = fetchCdxSnapshots,
     fetchPsi = fetchPsiScore,
     scoreVisual,
     now = new Date(),
   }: ScoringOptions = {}
-): Promise<ScoredCandidate | null> => {
+): Promise<ScoredCandidate | UnreachableCandidate> => {
   // Stage 3: plain GET + static signals (SSL, viewport, staleness, etc.)
   const homepage = await fetchHomepage(candidate.website, fetchPage)
-  if (!homepage) return null
+  if (isSiteProblem(homepage)) return { ...candidate, ...homepage }
 
   const staleness = await computeStaleness(toWaybackLookupUrl(homepage.url), homepage.html, {
     fetchSnapshots,
@@ -688,14 +765,16 @@ export const scoreCandidates = async (
   let completed = 0
 
   const results = await mapWithConcurrency(candidates, concurrency, async (candidate) => {
-    const scored = await scoreCandidate(candidate, options)
+    const result = await scoreCandidate(candidate, options)
     completed++
-    onProgress?.({ candidate, completed, total: candidates.length, scored })
-    return { candidate, scored }
+    const unreachable = isUnreachable(result) ? result : null
+    const scored = isUnreachable(result) ? null : result
+    onProgress?.({ candidate, completed, total: candidates.length, scored, unreachable })
+    return result
   })
 
-  const scored = results.flatMap(({ scored }) => (scored ? [scored] : []))
-  const unreachable = results.flatMap(({ candidate, scored }) => (scored ? [] : [candidate]))
+  const scored = results.flatMap((result) => (isUnreachable(result) ? [] : [result]))
+  const unreachable = results.flatMap((result) => (isUnreachable(result) ? [result] : []))
 
   return { ranked: rankCandidates(scored), unreachable }
 }
@@ -780,9 +859,10 @@ export const writeCandidatesCsv = async (
   await writeFile(filePath, candidatesToCsv(candidates), 'utf-8')
 }
 
-// Candidates whose homepage couldn't be fetched get no score, but they are not dropped
-// silently: they are written to unreachable.csv for manual review (a dead or broken site
-// can be an even better modernization prospect than a low-scoring one).
+// Candidates whose site couldn't be scored are not dropped: unreachable.csv keeps them with
+// why (site_status: dead, parked or blocked). A dead or parked site is a lead like greenfield;
+// a blocked one may be fine and needs a look by hand. New columns go at the end so older files
+// still parse.
 export const UNREACHABLE_CSV_HEADER = [
   'business_name',
   'phone',
@@ -796,9 +876,11 @@ export const UNREACHABLE_CSV_HEADER = [
   'longitude',
   'vertical',
   'rating',
+  'site_status',
+  'detail',
 ] as const
 
-export const unreachableToCsv = (candidates: ContinuingCandidate[]): string => {
+export const unreachableToCsv = (candidates: UnreachableCandidate[]): string => {
   const rows = candidates.map((candidate) =>
     toCsvRow([
       candidate.name,
@@ -813,13 +895,15 @@ export const unreachableToCsv = (candidates: ContinuingCandidate[]): string => {
       candidate.longitude ?? '',
       candidate.vertical,
       candidate.rating ?? '',
+      candidate.siteStatus,
+      candidate.detail,
     ])
   )
   return [toCsvRow([...UNREACHABLE_CSV_HEADER]), ...rows].join('\n') + '\n'
 }
 
 export const writeUnreachableCsv = async (
-  candidates: ContinuingCandidate[],
+  candidates: UnreachableCandidate[],
   filePath: string
 ): Promise<void> => {
   await writeFile(filePath, unreachableToCsv(candidates), 'utf-8')
@@ -837,7 +921,12 @@ export interface RunCoverage {
   filteredCount: number | null
   skippedKnownCount: number
   scoredCount: number
+  // Every candidate whose site couldn't be scored: deadSiteCount + blockedCount
   unreachableCount: number
+  // Dead or parked sites: leads that need a new site
+  deadSiteCount: number
+  // Bot checks and rate limits: the site may be fine
+  blockedCount: number
   pitchCount: number
   truncatedQueries: string[] | null
   // Queries that errored; a run with any is incomplete, and push-run refuses it by default
@@ -849,9 +938,46 @@ export interface RunSummary {
   state: string | null
   area: SearchArea | null
   ranAt: string
+  // False while scoring is still running (the summary is written as results come in)
+  scoringComplete: boolean
   coverage: RunCoverage
   queries: QueryCoverage[] | null
 }
+
+// run-summary.json as read back by --resume, --skip-seen and push-run. Fields added after the
+// first version default so older summaries still parse.
+export const runSummaryFileSchema = z.object({
+  city: z.string().nullable(),
+  state: z.string().nullable(),
+  area: searchAreaSchema.nullable(),
+  ranAt: z.string().datetime(),
+  scoringComplete: z.boolean().default(true),
+  coverage: z.object({
+    foundCount: z.number().nullable(),
+    dedupedCount: z.number().nullable(),
+    filteredCount: z.number().nullable(),
+    skippedKnownCount: z.number(),
+    scoredCount: z.number(),
+    unreachableCount: z.number(),
+    deadSiteCount: z.number().default(0),
+    blockedCount: z.number().default(0),
+    pitchCount: z.number(),
+    truncatedQueries: z.array(z.string()).nullable(),
+    failedQueries: z.array(z.string()).nullable().default([]),
+  }),
+  queries: z
+    .array(
+      z.object({
+        query: z.string(),
+        vertical: z.string(),
+        area: z.string(),
+        resultCount: z.number(),
+        truncated: z.boolean(),
+      })
+    )
+    .nullable()
+    .default(null),
+})
 
 export interface RunSummaryInput {
   // Stages 1-2; omitted on --from-candidates
@@ -862,9 +988,35 @@ export interface RunSummaryInput {
   skippedKnownCount?: number
   scoring: ScoringResult
   ranAt: Date
+  // Default true; false for the summaries written while scoring is still running
+  scoringComplete?: boolean
 }
 
 export const RUN_SUMMARY_FILE = 'run-summary.json'
+
+export type ScoringCounts = Pick<
+  RunCoverage,
+  'scoredCount' | 'unreachableCount' | 'deadSiteCount' | 'blockedCount' | 'pitchCount'
+>
+
+export const countScoring = ({
+  scoredCount,
+  pitchCount,
+  unreachable,
+}: {
+  scoredCount: number
+  pitchCount: number
+  unreachable: SiteProblem[]
+}): ScoringCounts => {
+  const blockedCount = unreachable.filter(({ siteStatus }) => siteStatus === 'blocked').length
+  return {
+    scoredCount,
+    unreachableCount: unreachable.length,
+    deadSiteCount: unreachable.length - blockedCount,
+    blockedCount,
+    pitchCount,
+  }
+}
 
 export const buildRunSummary = ({
   discovery,
@@ -872,12 +1024,15 @@ export const buildRunSummary = ({
   skippedKnownCount = 0,
   scoring,
   ranAt,
+  scoringComplete = true,
 }: RunSummaryInput): RunSummary => {
   const scoringCounts = {
     skippedKnownCount,
-    scoredCount: scoring.ranked.length,
-    unreachableCount: scoring.unreachable.length,
-    pitchCount: scoring.ranked.filter((candidate) => candidate.pitch).length,
+    ...countScoring({
+      scoredCount: scoring.ranked.length,
+      pitchCount: scoring.ranked.filter((candidate) => candidate.pitch).length,
+      unreachable: scoring.unreachable,
+    }),
   }
 
   if (!discovery) {
@@ -886,6 +1041,7 @@ export const buildRunSummary = ({
       state: candidates[0]?.state ?? null,
       area: null,
       ranAt: ranAt.toISOString(),
+      scoringComplete,
       coverage: {
         foundCount: null,
         dedupedCount: null,
@@ -906,6 +1062,7 @@ export const buildRunSummary = ({
       ? { kind: 'zips', zips: config.zips }
       : { kind: 'city', city: config.city, state: config.state },
     ranAt: ranAt.toISOString(),
+    scoringComplete,
     coverage: {
       foundCount: result.foundCount,
       dedupedCount: result.dedupedCount,
@@ -923,7 +1080,8 @@ export const formatRunFunnel = ({ coverage }: RunSummary): string => {
   const funnel =
     `Funnel: found ${count(coverage.foundCount)}, deduped ${count(coverage.dedupedCount)}, ` +
     `filtered ${count(coverage.filteredCount)}, skippedKnown ${coverage.skippedKnownCount}, ` +
-    `scored ${coverage.scoredCount}, unreachable ${coverage.unreachableCount}, pitch ${coverage.pitchCount}\n`
+    `scored ${coverage.scoredCount}, unreachable ${coverage.unreachableCount} ` +
+    `(dead or parked ${coverage.deadSiteCount}, blocked ${coverage.blockedCount}), pitch ${coverage.pitchCount}\n`
   const listed = (heading: string, queries: string[] | null): string =>
     queries?.length ? `${heading}:\n` + queries.map((query) => `  ${query}\n`).join('') : ''
   return (
@@ -1026,11 +1184,26 @@ const fileExists = async (filePath: string): Promise<boolean> => {
   }
 }
 
-// continuing-candidates.json is written before scoring starts, so a run that crashed partway has
-// candidates in it that were never scored. It only counts once the run finished, which
-// run-summary.json or candidates.csv (both written after scoring) shows.
-const isFinishedRun = async (dir: string): Promise<boolean> =>
-  (await fileExists(path.join(dir, RUN_SUMMARY_FILE))) || (await fileExists(path.join(dir, CANDIDATES_FILE)))
+const readRunSummaryFile = async (dir: string): Promise<RunSummary | null> => {
+  const filePath = path.join(dir, RUN_SUMMARY_FILE)
+  try {
+    const json: unknown = JSON.parse(await readFile(filePath, 'utf-8'))
+    return runSummaryFileSchema.parse(json)
+  } catch (err) {
+    if (isNotFound(err)) return null
+    throw new Error(`${filePath} is invalid: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+// continuing-candidates.json is written before scoring starts, so a run that stopped partway has
+// candidates in it that were never scored. It only counts once scoring finished: run-summary.json
+// says so (summaries from before scoringComplete existed were only written at the end), or, for
+// runs older than run-summary.json, candidates.csv exists.
+const isFinishedRun = async (dir: string): Promise<boolean> => {
+  const summary = await readRunSummaryFile(dir)
+  if (summary) return summary.scoringComplete
+  return fileExists(path.join(dir, CANDIDATES_FILE))
+}
 
 // Every place_id in the given run folders' outputs. A folder that is missing, or holds
 // none of the output files, is an error rather than a silent no-op.
@@ -1086,6 +1259,156 @@ export const skipKnownLeads = async (
   return { candidates: kept, skippedKnownCount: candidates.length - kept.length }
 }
 
+// ---------------------------------------------------------------------------
+// Writing results as they finish, and resuming a run
+// ---------------------------------------------------------------------------
+
+const SCORE_COLUMN = CANDIDATES_CSV_HEADER.indexOf('score')
+const PITCH_COLUMN = CANDIDATES_CSV_HEADER.indexOf('pitch')
+const PLACE_ID_COLUMN = CANDIDATES_CSV_HEADER.indexOf('place_id')
+
+const inspectionsFileSchema = z.record(z.string(), z.array(detectedProjectFeatureSchema))
+
+// What a run folder already holds, for --resume. Scored rows are kept as CSV cells (they can come
+// from an older version of this script), re-keyed to today's columns by header name.
+export interface ExistingRun {
+  scoredRows: string[][]
+  inspections: Record<string, DetectedProjectFeature[]>
+  summary: RunSummary | null
+}
+
+export const EMPTY_RUN: ExistingRun = { scoredRows: [], inspections: {}, summary: null }
+
+const readOptionalText = async (filePath: string): Promise<string | null> => {
+  try {
+    return await readFile(filePath, 'utf-8')
+  } catch (err) {
+    if (isNotFound(err)) return null
+    throw err
+  }
+}
+
+export const alignCandidateRows = (text: string): string[][] => {
+  const [header, ...rows] = parseCsvRecords(text)
+  if (!header) return []
+  return rows.map((cells) => CANDIDATES_CSV_HEADER.map((column) => cells[header.indexOf(column)] ?? ''))
+}
+
+export const readExistingRun = async (dir: string): Promise<ExistingRun> => {
+  const candidatesText = await readOptionalText(path.join(dir, CANDIDATES_FILE))
+  const inspectionsText = await readOptionalText(path.join(dir, INSPECTIONS_FILE))
+  return {
+    scoredRows: candidatesText === null ? [] : alignCandidateRows(candidatesText),
+    inspections: inspectionsText === null ? {} : inspectionsFileSchema.parse(JSON.parse(inspectionsText)),
+    summary: await readRunSummaryFile(dir),
+  }
+}
+
+const rowScore = (row: string[]): number => Number(row[SCORE_COLUMN])
+
+// Existing rows plus newly scored ones, lowest score first. A newly scored place replaces its
+// old row.
+export const mergeScoredRows = (existing: string[][], scored: ScoredCandidate[]): string[][] => {
+  const [, ...newRows] = parseCsvRecords(candidatesToCsv(scored))
+  const replaced = new Set(scored.map(({ placeId }) => placeId))
+  const kept = existing.filter((row) => !replaced.has(row[PLACE_ID_COLUMN] ?? ''))
+  return [...kept, ...newRows].sort((a, b) => rowScore(a) - rowScore(b))
+}
+
+// Rows written to a temp file and renamed into place, so a run stopped mid-write never leaves a
+// half-written file
+const writeFileSafely = async (filePath: string, text: string): Promise<void> => {
+  const tempPath = `${filePath}.tmp`
+  await writeFile(tempPath, text, 'utf-8')
+  await rename(tempPath, filePath)
+}
+
+export const withScoringCounts = (summary: RunSummary, counts: ScoringCounts, scoringComplete: boolean): RunSummary => ({
+  ...summary,
+  scoringComplete,
+  coverage: { ...summary.coverage, ...counts },
+})
+
+/**
+ * Rewrites candidates.csv, inspections.json, unreachable.csv and run-summary.json after every
+ * scored site, so a run that's stopped keeps what it finished and `--resume` can pick it up.
+ * Writes are queued one at a time; a write error is kept and thrown by `finish`.
+ */
+export class RunWriter {
+  private readonly scored: ScoredCandidate[] = []
+  private readonly unreachable: UnreachableCandidate[] = []
+  private queue: Promise<void> = Promise.resolve()
+  private error: unknown = null
+
+  constructor(
+    private readonly outDir: string,
+    private readonly existing: ExistingRun,
+    private readonly summary: RunSummary
+  ) {}
+
+  add = (result: ScoredCandidate | UnreachableCandidate): void => {
+    if (isUnreachable(result)) this.unreachable.push(result)
+    else this.scored.push(result)
+    this.enqueue(false)
+  }
+
+  // Writes the files before anything is scored, so run-summary.json exists from the start
+  start = (): void => this.enqueue(false)
+
+  // Writes the final files and returns the final summary
+  finish = async (): Promise<RunSummary> => {
+    this.enqueue(true)
+    await this.queue
+    if (this.error) throw this.error
+    return this.currentSummary(true)
+  }
+
+  private enqueue = (scoringComplete: boolean): void => {
+    this.queue = this.queue
+      .then(() => this.write(scoringComplete))
+      .catch((err: unknown) => {
+        this.error ??= err
+      })
+  }
+
+  private rows = (): string[][] => mergeScoredRows(this.existing.scoredRows, this.scored)
+
+  private currentSummary = (scoringComplete: boolean): RunSummary => {
+    const rows = this.rows()
+    const counts = countScoring({
+      scoredCount: rows.length,
+      pitchCount: rows.filter((row) => row[PITCH_COLUMN] === 'true').length,
+      unreachable: this.unreachable,
+    })
+    return withScoringCounts(this.summary, counts, scoringComplete)
+  }
+
+  private write = async (scoringComplete: boolean): Promise<void> => {
+    const rows = this.rows()
+    const inspections = {
+      ...this.existing.inspections,
+      ...Object.fromEntries(this.scored.map((candidate) => [candidate.placeId, candidate.detectedFeatures])),
+    }
+    await writeFileSafely(
+      path.join(this.outDir, CANDIDATES_FILE),
+      [toCsvRow([...CANDIDATES_CSV_HEADER]), ...rows.map(toCsvRow)].join('\n') + '\n'
+    )
+    await writeFileSafely(path.join(this.outDir, INSPECTIONS_FILE), JSON.stringify(inspections, null, 2) + '\n')
+    await writeFileSafely(path.join(this.outDir, UNREACHABLE_FILE), unreachableToCsv(this.unreachable))
+    await writeFileSafely(
+      path.join(this.outDir, RUN_SUMMARY_FILE),
+      JSON.stringify(this.currentSummary(scoringComplete), null, 2) + '\n'
+    )
+  }
+}
+
+// Candidates a resumed run still has to score: everything not already in candidates.csv, which
+// includes the previously unreachable ones and any the stopped run never got to
+export const candidatesToResume = (candidates: ContinuingCandidate[], existing: ExistingRun): ContinuingCandidate[] => {
+  const scored = new Set(existing.scoredRows.map((row) => row[PLACE_ID_COLUMN] ?? ''))
+  return candidates.filter(({ placeId }) => !scored.has(placeId))
+}
+
 interface CliOptions {
   city?: string
   state?: string
@@ -1093,6 +1416,7 @@ interface CliOptions {
   zips?: string
   outDir: string
   fromCandidates?: string
+  resume?: string
   skipSeen?: string[]
   concurrency: string
   // commander turns --no-visual into visual: false
@@ -1119,6 +1443,10 @@ program
     'Skip Stages 1-2 and score a continuing-candidates.json from a previous run (no Places API cost)'
   )
   .option(
+    '--resume <dir>',
+    `Finish a run folder: score every candidate not already in its ${CANDIDATES_FILE} (unreachable ones and any the run never got to) and merge the results in. No Places API cost; keeps the run's ranAt and Places counts`
+  )
+  .option(
     '--skip-seen <dirs...>',
     `Earlier run folders; candidates whose place_id is in their ${CONTINUING_CANDIDATES_FILE}, ${GREENFIELD_LEADS_FILE} or ${UNREACHABLE_FILE} are not scored again`
   )
@@ -1128,6 +1456,63 @@ program
 interface LoadedCandidates {
   candidates: ContinuingCandidate[]
   discovery?: RunSummaryInput['discovery']
+}
+
+const NO_SCORING: ScoringResult = { ranked: [], unreachable: [] }
+
+interface ScoringPlan {
+  outDir: string
+  toScore: ContinuingCandidate[]
+  existing: ExistingRun
+  // The summary the writer fills in with scoring counts
+  summary: RunSummary
+}
+
+// --resume: the folder's own candidates, minus the ones already scored
+const planResume = async (dir: string, opts: CliOptions, knownLeadFilters: KnownLeadFilter[]): Promise<ScoringPlan> => {
+  if (opts.fromCandidates || opts.city || opts.zips) {
+    throw new Error('--resume reads the run folder; it does not take --from-candidates, --city or --zips')
+  }
+  const candidates = await readContinuingCandidates(path.join(dir, CONTINUING_CANDIDATES_FILE))
+  const existing = await readExistingRun(dir)
+  const remaining = candidatesToResume(candidates, existing)
+  const { candidates: toScore, skippedKnownCount } = await skipKnownLeads(remaining, knownLeadFilters)
+
+  const base = existing.summary ?? buildRunSummary({ candidates, scoring: NO_SCORING, ranAt: new Date() })
+  if (!existing.summary) {
+    process.stderr.write(
+      `${dir} has no ${RUN_SUMMARY_FILE}, so its search area and Places counts are unknown; push-run won't accept it\n`
+    )
+  }
+  const summary = {
+    ...base,
+    coverage: { ...base.coverage, skippedKnownCount: base.coverage.skippedKnownCount + skippedKnownCount },
+  }
+  process.stdout.write(
+    `Resuming ${dir}: ${candidates.length - remaining.length} already scored, ${toScore.length} to score\n`
+  )
+  return { outDir: dir, toScore, existing, summary }
+}
+
+const planFresh = async (opts: CliOptions, knownLeadFilters: KnownLeadFilter[], ranAt: Date): Promise<ScoringPlan> => {
+  const { candidates, discovery } = await loadCandidates(opts)
+  const { candidates: toScore, skippedKnownCount } = await skipKnownLeads(candidates, knownLeadFilters)
+  if (knownLeadFilters.length) process.stdout.write(`Skipped ${skippedKnownCount} known lead(s)\n`)
+  const summary = buildRunSummary({
+    ...(discovery && { discovery }),
+    candidates,
+    skippedKnownCount,
+    scoring: NO_SCORING,
+    ranAt,
+    scoringComplete: false,
+  })
+  return { outDir: opts.outDir, toScore, existing: EMPTY_RUN, summary }
+}
+
+const describeOutcome = ({ scored, unreachable }: Pick<ScoringProgress, 'scored' | 'unreachable'>): string => {
+  if (scored) return `score ${roundScore(scored.score)}${scored.pitch ? ' (pitch)' : ''}`
+  if (unreachable) return `${unreachable.siteStatus} (${unreachable.detail.slice(0, 80)})`
+  return 'no result'
 }
 
 const loadCandidates = async (
@@ -1167,21 +1552,23 @@ const loadCandidates = async (
   return { candidates: continuing, discovery: { config, result } }
 }
 
-program.action(async (opts: CliOptions) => {
+program.action(async (opts: CliOptions): Promise<void> => {
   try {
     const concurrency = Number.parseInt(opts.concurrency, 10)
     if (!Number.isInteger(concurrency) || concurrency < 1) {
       throw new Error('--concurrency must be a positive integer')
     }
 
-    await mkdir(opts.outDir, { recursive: true })
+    if (!opts.resume) await mkdir(opts.outDir, { recursive: true })
     const ranAt = new Date()
     // Read before loadCandidates, which may overwrite a seen folder's files, and so a bad
     // folder fails before any Places cost. M5 adds the c0d3ster lookup to this list.
     const knownLeadFilters = opts.skipSeen?.length ? [await createSeenLeadFilter(opts.skipSeen)] : []
-    const { candidates, discovery } = await loadCandidates(opts)
-    const { candidates: toScore, skippedKnownCount } = await skipKnownLeads(candidates, knownLeadFilters)
-    if (knownLeadFilters.length) process.stdout.write(`Skipped ${skippedKnownCount} known lead(s)\n`)
+    const plan = opts.resume
+      ? await planResume(opts.resume, opts, knownLeadFilters)
+      : await planFresh(opts, knownLeadFilters, ranAt)
+    const writer = new RunWriter(plan.outDir, plan.existing, plan.summary)
+    writer.start()
 
     if (!process.env['PSI_API_KEY']) {
       process.stderr.write('PSI_API_KEY is not set: the composite will leave out the PSI signals.\n')
@@ -1192,37 +1579,31 @@ program.action(async (opts: CliOptions) => {
     }
     const visualScorer = useVisual
       ? createVisualScorer({
-          screenshotDir: path.join(opts.outDir, 'shots'),
+          screenshotDir: path.join(plan.outDir, 'shots'),
           onError: (url, message) => process.stderr.write(`  visual score failed for ${url}: ${message}\n`),
         })
       : null
 
-    const scoring = await scoreCandidates(toScore, {
+    await scoreCandidates(plan.toScore, {
       concurrency,
       ...(visualScorer && { scoreVisual: visualScorer.score }),
-      onProgress: ({ candidate, completed, total, scored }) => {
-        const outcome = scored ? `score ${roundScore(scored.score)}${scored.pitch ? ' (pitch)' : ''}` : 'unreachable, skipped'
-        process.stderr.write(`[${completed}/${total}] ${candidate.name}: ${outcome}\n`)
+      onProgress: ({ candidate, completed, total, scored, unreachable }): void => {
+        const result = scored ?? unreachable
+        if (result) writer.add(result)
+        process.stderr.write(`[${completed}/${total}] ${candidate.name}: ${describeOutcome({ scored, unreachable })}\n`)
       },
     }).finally(() => visualScorer?.close())
-    const { ranked, unreachable } = scoring
 
-    const candidatesPath = path.join(opts.outDir, CANDIDATES_FILE)
-    await writeCandidatesCsv(ranked, candidatesPath)
-    await writeInspectionsJson(ranked, path.join(opts.outDir, INSPECTIONS_FILE))
-    await writeUnreachableCsv(unreachable, path.join(opts.outDir, UNREACHABLE_FILE))
-
+    const summary = await writer.finish()
+    const { coverage } = summary
     process.stdout.write(
-      `Scored ${ranked.length} candidate(s) -> ${candidatesPath}` +
-        (unreachable.length ? ` (${unreachable.length} unreachable, skipped)` : '') +
-        `, ${ranked.filter((c) => c.pitch).length} to pitch` +
+      `Scored ${coverage.scoredCount} candidate(s) -> ${path.join(plan.outDir, CANDIDATES_FILE)}` +
+        (coverage.unreachableCount ? ` (${coverage.unreachableCount} unreachable -> ${UNREACHABLE_FILE})` : '') +
+        `, ${coverage.pitchCount} to pitch` +
         (visualScorer ? `, visual scoring cost $${visualScorer.costUsd().toFixed(2)}` : '') +
         '\n'
     )
-
-    const summary = buildRunSummary({ ...(discovery && { discovery }), candidates, skippedKnownCount, scoring, ranAt })
-    const summaryPath = await writeRunSummary(summary, opts.outDir)
-    process.stdout.write(formatRunFunnel(summary) + `Run summary -> ${summaryPath}\n`)
+    process.stdout.write(formatRunFunnel(summary) + `Run summary -> ${path.join(plan.outDir, RUN_SUMMARY_FILE)}\n`)
   } catch (err) {
     process.stderr.write(`\nError: ${err instanceof Error ? err.message : String(err)}\n`)
     process.exit(1)

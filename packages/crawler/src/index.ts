@@ -6,6 +6,8 @@ export { sampleRenderedColors } from './rendered-colors.js'
 export type { ColorSample } from './rendered-colors.js'
 export { staticFetch } from './static-fetcher.js'
 export type { StaticFetchResult } from './static-fetcher.js'
+export { discoveryFetch, classifyFetchError } from './discovery-fetcher.js'
+export type { DiscoveryFetchResult, PageFetchFailure, PageFetchFailureReason } from './discovery-fetcher.js'
 export {
   normalizeUrl,
   isSameDomain,

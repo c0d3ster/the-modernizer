@@ -2,13 +2,22 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import type { DiscoveryFetchResult } from '@modernizer/crawler'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import {
+  CANDIDATES_CSV_HEADER,
+  EMPTY_RUN,
+  RunWriter,
   buildPlacesQuery,
   buildRunSummary,
   candidatesToCsv,
+  candidatesToResume,
+  classifyLoadedPage,
+  classifyPageFailure,
+  isUnreachable,
+  readExistingRun,
   formatRunFunnel,
   inspectionsToJson,
   writeRunSummary,
@@ -35,6 +44,7 @@ import {
   type DiscoveryResult,
   type RawPlaceResultWithVertical,
   type ScoredCandidate,
+  type ScoringResult,
 } from './discover-candidates.js'
 
 // Fabricated (not recorded from a live call — no GOOGLE_PLACES_API_KEY is available in
@@ -526,7 +536,7 @@ describe('fetchHomepage', () => {
     const result = await fetchHomepage('https://example.com', fetchPage)
 
     expect(fetchPage).toHaveBeenLastCalledWith('http://example.com')
-    expect(result?.noSsl).toBe(true)
+    expect(result).toMatchObject({ noSsl: true })
   })
 
   it('does not flag no_ssl when the http fallback redirects to https', async () => {
@@ -534,12 +544,74 @@ describe('fetchHomepage', () => {
       url.startsWith('https://') ? null : fetchResult('https://example.com/')
     )
     const result = await fetchHomepage('https://example.com', fetchPage)
-    expect(result?.noSsl).toBe(false)
+    expect(result).toMatchObject({ noSsl: false })
   })
 
-  it('returns null when neither fetch yields HTML', async () => {
+  it('reports a dead site when neither fetch gets a response', async () => {
     const fetchPage = vi.fn(async () => null)
-    expect(await fetchHomepage('https://example.com', fetchPage)).toBeNull()
+    expect(await fetchHomepage('https://example.com', fetchPage)).toEqual({ siteStatus: 'dead', detail: 'network: no response' })
+  })
+
+  it('keeps a thin page: a small site is still a site to score', async () => {
+    const fetchPage = vi.fn(async (url: string) => fetchResult(url, '<html><body>Hi</body></html>'))
+    expect(await fetchHomepage('https://example.com', fetchPage)).toMatchObject({ url: 'https://example.com' })
+  })
+
+  it('reports a parked domain lander as parked', async () => {
+    const lander = '<html><body><img src="https://l.cdn-fileserver.com/bping.php?lf=6&vgd_rpth=%2Fola"></body></html>'
+    const fetchPage = vi.fn(async (url: string) => fetchResult(url, lander))
+    expect(await fetchHomepage('https://pitarestaurantva.com', fetchPage)).toEqual({
+      siteStatus: 'parked',
+      detail: 'parked domain lander',
+    })
+  })
+
+  it('reports a bot check as blocked, even when the http fallback is dead', async () => {
+    const fetchPage = vi.fn(async (url: string): Promise<DiscoveryFetchResult> =>
+      url.startsWith('https://')
+        ? { failure: 'status', status: 403, detail: 'Forbidden' }
+        : { failure: 'network', status: null, detail: 'ECONNREFUSED' }
+    )
+    expect(await fetchHomepage('https://example.com', fetchPage)).toEqual({ siteStatus: 'blocked', detail: 'HTTP 403' })
+  })
+
+  it('reports a Cloudflare challenge page that answered 200 as blocked', async () => {
+    const challenge = '<html><head><title>Just a moment...</title></head><body><script src="/cdn-cgi/challenge-platform/x.js"></script></body></html>'
+    const fetchPage = vi.fn(async (url: string) => fetchResult(url, challenge))
+    expect(await fetchHomepage('https://example.com', fetchPage)).toMatchObject({ siteStatus: 'blocked' })
+  })
+})
+
+describe('classifyPageFailure', () => {
+  it('treats 401, 403 and 429 as blocked, and a 503 only with a challenge page', () => {
+    for (const status of [401, 403, 429]) {
+      expect(classifyPageFailure({ failure: 'status', status, detail: '' }).siteStatus).toBe('blocked')
+    }
+    expect(classifyPageFailure({ failure: 'status', status: 503, detail: '<div class="cf-chl-widget">' }).siteStatus).toBe(
+      'blocked'
+    )
+    expect(classifyPageFailure({ failure: 'status', status: 503, detail: 'Service Unavailable' })).toEqual({
+      siteStatus: 'dead',
+      detail: 'HTTP 503',
+    })
+  })
+
+  it('treats DNS, TLS, timeouts, 404s and non-HTML as dead', () => {
+    expect(classifyPageFailure({ failure: 'network', status: null, detail: 'ENOTFOUND' })).toEqual({
+      siteStatus: 'dead',
+      detail: 'network: ENOTFOUND',
+    })
+    expect(classifyPageFailure({ failure: 'tls', status: null, detail: 'CERT_HAS_EXPIRED' }).siteStatus).toBe('dead')
+    expect(classifyPageFailure({ failure: 'timeout', status: null, detail: 'no response within 30s' }).siteStatus).toBe('dead')
+    expect(classifyPageFailure({ failure: 'status', status: 404, detail: '' })).toEqual({ siteStatus: 'dead', detail: 'HTTP 404' })
+    expect(classifyPageFailure({ failure: 'non_html', status: 200, detail: 'application/pdf' })).toEqual({
+      siteStatus: 'dead',
+      detail: 'not HTML (application/pdf)',
+    })
+  })
+
+  it('does not mistake a contact form reCAPTCHA for a bot check', () => {
+    expect(classifyLoadedPage('<html><body><form><div class="g-recaptcha"></div></form></body></html>')).toBeNull()
   })
 })
 
@@ -577,44 +649,51 @@ const MODERN_HTML = `<html><head>
   <meta property="og:title" content="Modern">
 </head><body><img src="a.jpg" srcset="a.jpg 1x, a@2x.jpg 2x" alt=""><p>Modern site</p><p>© 2026 Good Plumbing</p></body></html>`
 
+// scoreCandidate for a site that loads; fails the test if it didn't
+const scoreReachable = async (...args: Parameters<typeof scoreCandidate>): Promise<ScoredCandidate> => {
+  const result = await scoreCandidate(...args)
+  if (isUnreachable(result)) throw new Error(`expected a scored site, got ${result.siteStatus}: ${result.detail}`)
+  return result
+}
+
 describe('scoreCandidate', () => {
   const now = new Date('2026-01-01T00:00:00Z')
 
   it('scores on static v2 alone when PSI and the visual score are unavailable', async () => {
-    const scored = await scoreCandidate(baseCandidate, {
+    const scored = await scoreReachable(baseCandidate, {
       fetchPage: async (url) => fetchResult(url, MODERN_HTML),
       fetchSnapshots: async () => [],
       fetchPsi: async () => null,
       now,
     })
 
-    expect(scored?.psiAvailable).toBe(false)
-    expect(scored?.score).toBe(100)
-    expect(scored?.pitch).toBe(false)
-    expect(scored?.staticV2.score).toBe(100)
-    expect(scored?.staticScore.score).toBe(100)
-    expect(scored?.missing).toEqual(['visual', 'code', 'seo', 'accessibility', 'bestPractices'])
-    expect(scored?.stalenessSource).toBe('none')
+    expect(scored.psiAvailable).toBe(false)
+    expect(scored.score).toBe(100)
+    expect(scored.pitch).toBe(false)
+    expect(scored.staticV2.score).toBe(100)
+    expect(scored.staticScore.score).toBe(100)
+    expect(scored.missing).toEqual(['visual', 'code', 'seo', 'accessibility', 'bestPractices'])
+    expect(scored.stalenessSource).toBe('none')
   })
 
   it('fills platform from the static homepage HTML when there is no visual score (--no-visual)', async () => {
     const wordpress = MODERN_HTML.replace('</head>', '<link rel="stylesheet" href="/wp-content/themes/astra/style.css"></head>')
-    const scored = await scoreCandidate(baseCandidate, {
+    const scored = await scoreReachable(baseCandidate, {
       fetchPage: async (url) => fetchResult(url, wordpress),
       fetchSnapshots: async () => [],
       fetchPsi: async () => null,
       now,
     })
 
-    expect(scored?.platform).toEqual(['WordPress'])
-    expect(scored?.detectedFeatures).toEqual([])
-    const [, row] = scored ? candidatesToCsv([scored]).split('\n') : []
+    expect(scored.platform).toEqual(['WordPress'])
+    expect(scored.detectedFeatures).toEqual([])
+    const [, row] = candidatesToCsv([scored]).split('\n')
     expect(row?.endsWith(',WordPress,,p1,42,4.4')).toBe(true)
   })
 
   it('keeps the inspection platform and features when the visual score failed', async () => {
     const detectedFeatures = [{ feature: 'online_booking' as const, label: 'Online Booking', detail: 'Booking (Calendly)' }]
-    const scored = await scoreCandidate(baseCandidate, {
+    const scored = await scoreReachable(baseCandidate, {
       fetchPage: async (url) => fetchResult(url, MODERN_HTML),
       fetchSnapshots: async () => [],
       fetchPsi: async () => null,
@@ -622,14 +701,14 @@ describe('scoreCandidate', () => {
       now,
     })
 
-    expect(scored?.missing).toContain('visual')
-    expect(scored?.platform).toEqual(['Squarespace'])
-    expect(scored?.detectedFeatures).toEqual(detectedFeatures)
+    expect(scored.missing).toContain('visual')
+    expect(scored.platform).toEqual(['Squarespace'])
+    expect(scored.detectedFeatures).toEqual(detectedFeatures)
   })
 
   it('combines visual at half with static v2 and the PSI signals at a tenth each', async () => {
     const scoreVisual = vi.fn(async () => ({ points: 50, costUsd: 0.03, platform: [], detectedFeatures: [] }))
-    const scored = await scoreCandidate(baseCandidate, {
+    const scored = await scoreReachable(baseCandidate, {
       fetchPage: async (url) => fetchResult(url, MODERN_HTML),
       fetchSnapshots: async () => [],
       fetchPsi: async () => ({ performance: 40, seo: 60, accessibility: 80, score: 61, bestPractices: 90, code: 70 }),
@@ -638,15 +717,15 @@ describe('scoreCandidate', () => {
     })
 
     expect(scoreVisual).toHaveBeenCalledWith('https://goodplumbing.example.com', 'good-plumbing-co')
-    expect(scored?.psiAvailable).toBe(true)
-    expect(scored?.score).toBeCloseTo(0.5 * 50 + 0.1 * (100 + 70 + 60 + 80 + 90))
-    expect(scored?.pitch).toBe(true)
-    expect(scored?.missing).toEqual([])
+    expect(scored.psiAvailable).toBe(true)
+    expect(scored.score).toBeCloseTo(0.5 * 50 + 0.1 * (100 + 70 + 60 + 80 + 90))
+    expect(scored.pitch).toBe(true)
+    expect(scored.missing).toEqual([])
   })
 
   it('looks up staleness on the fetched URL without query params', async () => {
     const fetchSnapshots = vi.fn(async () => [{ timestamp: '20200101000000', digest: 'a' }])
-    const scored = await scoreCandidate(
+    const scored = await scoreReachable(
       { ...baseCandidate, website: 'https://goodplumbing.example.com/?utm_source=gmb' },
       {
         fetchPage: async (url) => fetchResult(url, MODERN_HTML),
@@ -657,18 +736,18 @@ describe('scoreCandidate', () => {
     )
 
     expect(fetchSnapshots).toHaveBeenCalledWith('goodplumbing.example.com')
-    expect(scored?.lastChanged).toBe('2020-01-01')
+    expect(scored.lastChanged).toBe('2020-01-01')
     // 6 years stale -> capped 20-point staleness weight
-    expect(scored?.staticScore.score).toBe(80)
+    expect(scored.staticScore.score).toBe(80)
   })
 
-  it('returns null when the homepage is unreachable', async () => {
-    const scored = await scoreCandidate(baseCandidate, {
+  it('returns the candidate with why its site could not be scored', async () => {
+    const result = await scoreCandidate(baseCandidate, {
       fetchPage: async () => null,
       fetchSnapshots: async () => [],
       fetchPsi: async () => null,
     })
-    expect(scored).toBeNull()
+    expect(result).toEqual({ ...baseCandidate, siteStatus: 'dead', detail: 'network: no response' })
   })
 })
 
@@ -876,9 +955,9 @@ describe('run coverage', () => {
     return runDiscovery(zipsConfig, { apiKey: 'test-key', fetchImpl })
   }
 
-  const scoring = {
+  const scoring: ScoringResult = {
     ranked: [scoredFixture({ placeId: 'shared', pitch: true }), scoredFixture({ placeId: 'a1', pitch: false })],
-    unreachable: [{ ...baseCandidate, placeId: 'a2' }],
+    unreachable: [{ ...baseCandidate, placeId: 'a2', siteStatus: 'parked', detail: 'parked domain lander' }],
   }
   const ranAt = new Date('2026-11-29T08:00:00.000Z')
 
@@ -916,6 +995,7 @@ describe('run coverage', () => {
       state: 'VA',
       area: { kind: 'zips', zips: ['23451', '23452'] },
       ranAt: '2026-11-29T08:00:00.000Z',
+      scoringComplete: true,
       coverage: {
         foundCount: 7,
         dedupedCount: 6,
@@ -923,6 +1003,8 @@ describe('run coverage', () => {
         skippedKnownCount: 0,
         scoredCount: 2,
         unreachableCount: 1,
+        deadSiteCount: 1,
+        blockedCount: 0,
         pitchCount: 1,
         truncatedQueries: ['plumber 23451 VA'],
         failedQueries: [],
@@ -931,7 +1013,7 @@ describe('run coverage', () => {
     })
 
     expect(formatRunFunnel(summary)).toBe(
-      'Funnel: found 7, deduped 6, filtered 2, skippedKnown 0, scored 2, unreachable 1, pitch 1\n' +
+      'Funnel: found 7, deduped 6, filtered 2, skippedKnown 0, scored 2, unreachable 1 (dead or parked 1, blocked 0), pitch 1\n' +
         'Truncated queries (hit the 60-result cap, need a finer split):\n' +
         '  plumber 23451 VA\n'
     )
@@ -973,6 +1055,7 @@ describe('run coverage', () => {
       state: 'TX',
       area: null,
       ranAt: '2026-11-29T08:00:00.000Z',
+      scoringComplete: true,
       coverage: {
         foundCount: null,
         dedupedCount: null,
@@ -980,6 +1063,8 @@ describe('run coverage', () => {
         skippedKnownCount: 0,
         scoredCount: 2,
         unreachableCount: 1,
+        deadSiteCount: 1,
+        blockedCount: 0,
         pitchCount: 1,
         truncatedQueries: null,
         failedQueries: null,
@@ -987,7 +1072,7 @@ describe('run coverage', () => {
       queries: null,
     })
     expect(formatRunFunnel(summary)).toBe(
-      'Funnel: found -, deduped -, filtered -, skippedKnown 0, scored 2, unreachable 1, pitch 1\n'
+      'Funnel: found -, deduped -, filtered -, skippedKnown 0, scored 2, unreachable 1 (dead or parked 1, blocked 0), pitch 1\n'
     )
   })
 })
@@ -1012,7 +1097,7 @@ describe('known-lead skipping', () => {
 
   interface RunDirFiles {
     continuing?: ContinuingCandidate[]
-    // Writes run-summary.json, which marks the run as finished
+    // Writes run-summary.json with scoringComplete set to this
     finished?: boolean
     candidatesCsv?: string
     greenfield?: string
@@ -1022,7 +1107,15 @@ describe('known-lead skipping', () => {
   const runDir = async ({ continuing, finished, candidatesCsv, greenfield, unreachable }: RunDirFiles): Promise<string> => {
     const dir = await mkdtemp(path.join(tmpdir(), 'skip-seen-'))
     if (continuing) await writeFile(path.join(dir, 'continuing-candidates.json'), JSON.stringify(continuing))
-    if (finished) await writeFile(path.join(dir, 'run-summary.json'), '{}')
+    if (finished !== undefined) {
+      const summary = buildRunSummary({
+        candidates: [],
+        scoring: { ranked: [], unreachable: [] },
+        ranAt: new Date('2026-11-29T08:00:00.000Z'),
+        scoringComplete: finished,
+      })
+      await writeRunSummary(summary, dir)
+    }
     if (candidatesCsv !== undefined) await writeFile(path.join(dir, 'candidates.csv'), candidatesCsv)
     if (greenfield !== undefined) await writeFile(path.join(dir, 'greenfield-leads.csv'), greenfield)
     if (unreachable !== undefined) await writeFile(path.join(dir, 'unreachable.csv'), unreachable)
@@ -1037,7 +1130,7 @@ describe('known-lead skipping', () => {
     })
     const second = await runDir({
       greenfield: greenfieldLeadsToCsv([greenfieldLead('g1'), greenfieldLead('g2')]),
-      unreachable: unreachableToCsv([candidate('p2'), candidate('u1')]),
+      unreachable: unreachableToCsv([candidate('p2'), candidate('u1')].map((c) => ({ ...c, siteStatus: 'dead' as const, detail: 'HTTP 404' }))),
     })
 
     const seen = await loadSeenPlaceIds([first, second])
@@ -1136,5 +1229,85 @@ describe('known-lead skipping', () => {
     const candidates = [candidate('p1')]
 
     expect(await skipKnownLeads(candidates, [])).toEqual({ candidates, skippedKnownCount: 0 })
+  })
+
+  it('ignores continuing-candidates.json while a run is still scoring, even with a partial candidates.csv', async () => {
+    const dir = await runDir({
+      continuing: [candidate('p1'), candidate('p2')],
+      finished: false,
+      candidatesCsv: 'business_name,place_id\nAce,p1\n',
+    })
+
+    expect([...(await loadSeenPlaceIds([dir]))]).toEqual(['p1'])
+  })
+})
+
+describe('RunWriter and --resume', () => {
+  const candidate = (placeId: string, name = placeId): ContinuingCandidate => ({ ...baseCandidate, placeId, name })
+  const ranAt = new Date('2026-11-29T08:00:00.000Z')
+  const baseSummary = buildRunSummary({
+    candidates: [],
+    scoring: { ranked: [], unreachable: [] },
+    ranAt,
+    scoringComplete: false,
+  })
+  const readJson = async (filePath: string): Promise<unknown> => JSON.parse(await readFile(filePath, 'utf-8'))
+
+  it('writes each result as it lands, so a stopped run keeps what it finished', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'run-writer-'))
+    const writer = new RunWriter(dir, EMPTY_RUN, baseSummary)
+    writer.start()
+    writer.add(scoredFixture({ placeId: 'a', name: 'A', score: 70, pitch: false }))
+    writer.add({ ...candidate('b', 'B'), siteStatus: 'parked', detail: 'parked domain lander' })
+    writer.add(scoredFixture({ placeId: 'c', name: 'C', score: 30, pitch: true }))
+    const summary = await writer.finish()
+
+    const existing = await readExistingRun(dir)
+    expect(existing.scoredRows.map((row) => row[0])).toEqual(['C', 'A'])
+    expect(await readFile(path.join(dir, 'unreachable.csv'), 'utf-8')).toContain(',parked,parked domain lander')
+    expect(summary.scoringComplete).toBe(true)
+    expect(summary.coverage).toMatchObject({
+      scoredCount: 2,
+      pitchCount: 1,
+      unreachableCount: 1,
+      deadSiteCount: 1,
+      blockedCount: 0,
+    })
+    expect(await readJson(path.join(dir, 'run-summary.json'))).toMatchObject({ scoringComplete: true })
+  })
+
+  it('resumes by scoring only what is not in candidates.csv, and merges into the same files', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'run-resume-'))
+    const first = new RunWriter(dir, EMPTY_RUN, baseSummary)
+    first.add(scoredFixture({ placeId: 'a', name: 'A', score: 60, pitch: false }))
+    first.add({ ...candidate('b', 'B'), siteStatus: 'dead', detail: 'network: no response' })
+    await first.finish()
+
+    const all = [candidate('a', 'A'), candidate('b', 'B'), candidate('c', 'C')]
+    const existing = await readExistingRun(dir)
+    // b was unreachable and c never ran: both get scored, a is left alone
+    expect(candidatesToResume(all, existing).map(({ placeId }) => placeId)).toEqual(['b', 'c'])
+
+    const resumed = new RunWriter(dir, existing, existing.summary ?? baseSummary)
+    resumed.add(scoredFixture({ placeId: 'b', name: 'B', score: 20, pitch: true }))
+    resumed.add({ ...candidate('c', 'C'), siteStatus: 'blocked', detail: 'HTTP 403' })
+    const summary = await resumed.finish()
+
+    expect((await readExistingRun(dir)).scoredRows.map((row) => row[0])).toEqual(['B', 'A'])
+    const unreachableText = await readFile(path.join(dir, 'unreachable.csv'), 'utf-8')
+    expect(unreachableText).toContain(',blocked,HTTP 403')
+    expect(unreachableText).not.toContain('network: no response')
+    expect(summary.ranAt).toBe(ranAt.toISOString())
+    expect(summary.coverage).toMatchObject({ scoredCount: 2, pitchCount: 1, unreachableCount: 1, blockedCount: 1 })
+  })
+
+  it('re-keys rows from an older candidates.csv by column name', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'run-resume-'))
+    await writeFile(path.join(dir, 'candidates.csv'), 'place_id,business_name,score\nold-1,Old Co,55\n')
+
+    const [row] = (await readExistingRun(dir)).scoredRows
+    expect(row?.[0]).toBe('Old Co')
+    expect(row?.[CANDIDATES_CSV_HEADER.indexOf('score')]).toBe('55')
+    expect(row?.[CANDIDATES_CSV_HEADER.indexOf('place_id')]).toBe('old-1')
   })
 })

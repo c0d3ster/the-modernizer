@@ -32,7 +32,9 @@ interface DiscoveryRunExport {
     filteredCount: number      // chains and review-count bounds
     skippedKnownCount: number
     scoredCount: number
-    unreachableCount: number
+    unreachableCount: number   // deadSiteCount + blockedCount
+    deadSiteCount: number
+    blockedCount: number
     pitchCount: number
     truncatedQueries: string[] // queries that hit the 60-result cap
     failedQueries: string[]    // queries that errored; push-run refuses the run without --allow-partial
@@ -51,7 +53,7 @@ type SearchArea =
 interface Lead {
   placeId: string          // stable Google id: the upsert key across runs
   name: string
-  kind: 'scored' | 'greenfield' | 'unreachable'
+  kind: 'scored' | 'greenfield' | 'dead_site' | 'unreachable' // dead_site: listed site is dead or parked; unreachable: bot check
   vertical: string
   phone: string
   address: string
