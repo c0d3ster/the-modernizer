@@ -1,4 +1,4 @@
-import { type Browser, type Page, chromium } from 'playwright'
+import { type Browser, chromium } from 'playwright'
 
 import type { DiscoveryFetchResult } from './discovery-fetcher.js'
 
@@ -116,10 +116,12 @@ export const playwrightFetch = async (
 // batch), in new headless mode. Reports failures like discoveryFetch, so the caller can tell a
 // bot check from a dead site.
 export const browserDiscoveryFetch = async (url: string): Promise<DiscoveryFetchResult> => {
-  let page: Page | null = null
+  // Launch and newPage errors are thrown, not reported as a site failure, so the caller can
+  // leave the candidate for --resume instead of recording a live site as dead.
+  // No user agent override: a UA that disagrees with the real browser build is itself a bot signal
+  const browser = await getDiscoveryBrowser()
+  const page = await browser.newPage()
   try {
-    // No user agent override: a UA that disagrees with the real browser build is itself a bot signal
-    page = await (await getDiscoveryBrowser()).newPage()
     const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
     // Script-built pages fill in after DOMContentLoaded; give them a moment, but don't wait
     // for every analytics beacon the way networkidle would
@@ -130,10 +132,12 @@ export const browserDiscoveryFetch = async (url: string): Promise<DiscoveryFetch
     return { html, statusCode: status, finalUrl: page.url() }
   } catch (err) {
     const message = (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? ''
+    // The browser died or was closed mid-fetch: that's ours, not the site's
+    if (!browser.isConnected() || /has been closed|Target closed|browser.*disconnected/i.test(message)) throw err
     if (/Timeout/i.test(message)) return { failure: 'timeout', status: null, detail: 'browser: no load within 30s' }
     return { failure: /ERR_CERT|SSL/i.test(message) ? 'tls' : 'network', status: null, detail: `browser: ${message}` }
   } finally {
     // The browser may already be gone; nothing to clean up then
-    await page?.close().catch(() => undefined)
+    await page.close().catch(() => undefined)
   }
 }
