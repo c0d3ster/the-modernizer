@@ -300,7 +300,8 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
       deadSiteCount: countKind('dead_site'),
       socialPageCount: countKind('social_page'),
       blockedCount: countKind('unreachable'),
-      maybeCount: scored.filter(({ score }) => score !== null && score >= PITCH_THRESHOLD && score < MAYBE_THRESHOLD).length,
+      maybeCount: scored.filter(({ pitch, score }) => !pitch && score !== null && score >= PITCH_THRESHOLD && score < MAYBE_THRESHOLD)
+        .length,
     },
     leads: [
       ...scored,

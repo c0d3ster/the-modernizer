@@ -212,6 +212,11 @@ describe('buildRunExport', () => {
     expect((await buildRunExport(dir)).coverage.maybeCount).toBe(2)
   })
 
+  it('does not count a rounded-up pitch as a maybe', async () => {
+    const dir = await runDir(RUN_SUMMARY, [{ ...SCORED_ROW, place_id: 'rounded', score: '81.0', pitch: 'true' }])
+    expect((await buildRunExport(dir)).coverage.maybeCount).toBe(0)
+  })
+
   it('sends unreachable rows from files written before site_status existed as unreachable', async () => {
     const dir = await runDir()
     await writeFile(
