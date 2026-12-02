@@ -10,6 +10,7 @@ import {
   createVisualScorer,
   fetchPsiScore,
   FINAL_SCORE_WEIGHTS,
+  MAYBE_THRESHOLD,
   PITCH_THRESHOLD,
 } from '@modernizer/discovery'
 import type { FinalScoreSignal } from '@modernizer/discovery'
@@ -98,7 +99,8 @@ program.action(async (url: string, opts: ScoreOptions) => {
     }
     const out = process.stdout
     out.write(`\n${url}\n`)
-    out.write(`  score: ${final.score.toFixed(1)} / 100, ${final.pitch ? 'pitch' : 'above the pitch threshold'} (pitch below ${PITCH_THRESHOLD})\n\n`)
+    const verdict = final.pitch ? 'pitch' : final.maybe ? 'maybe' : 'above the maybe threshold'
+    out.write(`  score: ${final.score.toFixed(1)} / 100, ${verdict} (pitch below ${PITCH_THRESHOLD}, maybe below ${MAYBE_THRESHOLD})\n\n`)
     for (const signal of SIGNAL_ORDER) {
       out.write(`  ${LABELS[signal].padEnd(34)} ${fmt(values[signal]).padStart(5)}  x ${FINAL_SCORE_WEIGHTS[signal]}\n`)
     }

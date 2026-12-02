@@ -1,4 +1,4 @@
-import { COMPOSITE_WEIGHTS, PITCH_THRESHOLD } from '@modernizer/schema'
+import { COMPOSITE_WEIGHTS, MAYBE_THRESHOLD, PITCH_THRESHOLD } from '@modernizer/schema'
 import type { CompositeSignal } from '@modernizer/schema'
 import type { PsiScoreResult } from './psi-score.js'
 
@@ -6,7 +6,7 @@ import type { PsiScoreResult } from './psi-score.js'
 // performance is left out on purpose: it ranked heavy, polished sites (video heroes, big photos)
 // as worse prospects; `code` (build-quality audits) stands in for it.
 export const FINAL_SCORE_WEIGHTS = COMPOSITE_WEIGHTS
-export { PITCH_THRESHOLD }
+export { MAYBE_THRESHOLD, PITCH_THRESHOLD }
 
 export type FinalScoreSignal = CompositeSignal
 
@@ -23,6 +23,8 @@ export interface FinalScoreInput {
 export interface FinalScoreResult {
   score: number
   pitch: boolean
+  // Not a pitch, but below MAYBE_THRESHOLD: worth a look
+  maybe: boolean
   // Signals that were unavailable; the rest were reweighted to fill their share
   missing: FinalScoreSignal[]
   psiAvailable: boolean
@@ -48,6 +50,7 @@ export const computeFinalScore = ({ visual, staticScore, psiScore }: FinalScoreI
   return {
     score,
     pitch: score < PITCH_THRESHOLD,
+    maybe: score >= PITCH_THRESHOLD && score < MAYBE_THRESHOLD,
     missing: SIGNALS.filter((s) => values[s] === null),
     psiAvailable: psiScore !== null,
   }

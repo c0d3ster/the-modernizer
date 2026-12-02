@@ -175,7 +175,8 @@ describe('buildRunExport', () => {
       runId: 'virginia-beach-va-2026-11-21-0930',
       area: { kind: 'zips', zips: ['23451'] },
       pitchThreshold: 81,
-      coverage: { foundCount: 60, truncatedQueries: ['plumber 23451'], deadSiteCount: 1, socialPageCount: 1, blockedCount: 1 },
+      maybeThreshold: 86,
+      coverage: { maybeCount: 0, foundCount: 60, truncatedQueries: ['plumber 23451'], deadSiteCount: 1, socialPageCount: 1, blockedCount: 1 },
     })
     expect(payload.leads.map(({ kind, placeId }) => `${kind}:${placeId}`)).toEqual([
       'scored:scored-1',
@@ -203,6 +204,12 @@ describe('buildRunExport', () => {
       notes: 'blocked: HTTP 403',
     })
     expect(payload.leads[3]).toMatchObject({ url: 'https://pitarestaurantva.com/', notes: 'parked: parked domain lander' })
+  })
+
+  it('counts scored leads from the pitch threshold up to the maybe threshold as maybes', async () => {
+    const row = (placeId: string, score: string): CandidateCells => ({ ...SCORED_ROW, place_id: placeId, score, pitch: 'false' })
+    const dir = await runDir(RUN_SUMMARY, [SCORED_ROW, row('at-pitch', '81'), row('mid', '85.9'), row('at-maybe', '86')])
+    expect((await buildRunExport(dir)).coverage.maybeCount).toBe(2)
   })
 
   it('sends unreachable rows from files written before site_status existed as unreachable', async () => {

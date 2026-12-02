@@ -26,6 +26,7 @@ import {
   detectPlatforms,
   fetchCdxSnapshots,
   fetchPsiScore,
+  MAYBE_THRESHOLD,
 } from '@modernizer/discovery'
 import type {
   CdxSnapshot,
@@ -1867,7 +1868,10 @@ const planFresh = async (opts: CliOptions, knownLeadFilters: KnownLeadFilter[], 
 }
 
 const describeOutcome = ({ scored, unreachable, error }: Pick<ScoringProgress, 'scored' | 'unreachable' | 'error'>): string => {
-  if (scored) return `score ${roundScore(scored.score)}${scored.pitch ? ' (pitch)' : ''}`
+  if (scored) {
+    const tier = scored.pitch ? ' (pitch)' : scored.score < MAYBE_THRESHOLD ? ' (maybe)' : ''
+    return `score ${roundScore(scored.score)}${tier}`
+  }
   if (unreachable) return `${unreachable.siteStatus} (${unreachable.detail.slice(0, 80)})`
   return `error, left for --resume (${(error ?? 'no result').slice(0, 80)})`
 }

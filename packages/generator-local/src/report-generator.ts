@@ -1,4 +1,4 @@
-import { COMPOSITE_WEIGHTS, PITCH_THRESHOLD } from '@modernizer/schema'
+import { COMPOSITE_WEIGHTS, MAYBE_THRESHOLD, PITCH_THRESHOLD } from '@modernizer/schema'
 import type { CandidateScore, CompositeSignal, SiteSchema } from '@modernizer/schema'
 import { urlToRoutePath, urlToComponentName } from './route-mapper.js'
 
@@ -37,10 +37,11 @@ const countBlocks = (schema: SiteSchema): Record<string, number> => {
 }
 
 // Cutoff per docs/market-discovery.md "Final score formula"
-const scoreVerdict = (score: number): string =>
-  score < PITCH_THRESHOLD
-    ? `Pitch candidate: below the pitch threshold of ${PITCH_THRESHOLD}`
-    : `Above the pitch threshold of ${PITCH_THRESHOLD}: already fairly modern, a harder pitch`
+const scoreVerdict = (score: number): string => {
+  if (score < PITCH_THRESHOLD) return `Pitch candidate: below the pitch threshold of ${PITCH_THRESHOLD}`
+  if (score < MAYBE_THRESHOLD) return `Maybe: between the pitch threshold of ${PITCH_THRESHOLD} and ${MAYBE_THRESHOLD}, worth a look`
+  return `Above the maybe threshold of ${MAYBE_THRESHOLD}: already fairly modern, a harder pitch`
+}
 
 const formatScore = (score: number | null): string => (score === null ? 'n/a' : `${score}`)
 

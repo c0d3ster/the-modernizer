@@ -64,6 +64,7 @@ export {
   parseCandidatesCsv,
   parseCsvRecords,
   COMPOSITE_WEIGHTS,
+  MAYBE_THRESHOLD,
   PITCH_THRESHOLD,
 } from './candidate-score.js'
 export type { CandidateScore, CompositeSignal } from './candidate-score.js'

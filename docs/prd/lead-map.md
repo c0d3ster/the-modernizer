@@ -26,6 +26,7 @@ interface DiscoveryRunExport {
   area: SearchArea         // what was searched; see "Next phase: map-based scans"
   ranAt: string            // ISO timestamp
   pitchThreshold: number   // 81 today; stored per run so old runs keep their meaning
+  maybeThreshold: number   // 86 today; scored leads from pitchThreshold up to this are maybes
   coverage: {
     foundCount: number         // raw results across all queries
     dedupedCount: number
@@ -37,6 +38,7 @@ interface DiscoveryRunExport {
     socialPageCount: number
     blockedCount: number
     pitchCount: number
+    maybeCount: number         // scored from pitchThreshold up to maybeThreshold
     truncatedQueries: string[] // queries that hit the 60-result cap
     failedQueries: string[]    // queries that errored; push-run refuses the run without --allow-partial
   }
