@@ -1869,8 +1869,9 @@ const planFresh = async (opts: CliOptions, knownLeadFilters: KnownLeadFilter[], 
 
 const describeOutcome = ({ scored, unreachable, error }: Pick<ScoringProgress, 'scored' | 'unreachable' | 'error'>): string => {
   if (scored) {
-    const tier = scored.pitch ? ' (pitch)' : scored.score < MAYBE_THRESHOLD ? ' (maybe)' : ''
-    return `score ${roundScore(scored.score)}${tier}`
+    const rounded = roundScore(scored.score)
+    const tier = scored.pitch ? ' (pitch)' : rounded < MAYBE_THRESHOLD ? ' (maybe)' : ''
+    return `score ${rounded}${tier}`
   }
   if (unreachable) return `${unreachable.siteStatus} (${unreachable.detail.slice(0, 80)})`
   return `error, left for --resume (${(error ?? 'no result').slice(0, 80)})`
