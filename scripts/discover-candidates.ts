@@ -1694,11 +1694,12 @@ export class RunWriter {
   start = (): void => this.enqueue(false)
 
   // Writes the final files and returns the final summary
-  finish = async (): Promise<RunSummary> => {
-    this.enqueue(true)
+  // scoringComplete is false when a candidate errored, so the run stays resumable
+  finish = async (scoringComplete = true): Promise<RunSummary> => {
+    this.enqueue(scoringComplete)
     await this.queue
     if (this.error) throw this.error
-    return this.currentSummary(true)
+    return this.currentSummary(scoringComplete)
   }
 
   private enqueue = (scoringComplete: boolean): void => {
@@ -1941,6 +1942,7 @@ program.action(async (opts: CliOptions): Promise<void> => {
         })
       : null
 
+    let errorCount = 0
     await scoreCandidates(plan.toScore, {
       concurrency,
       ...(opts.browserRetry && { fetchInBrowser: browserDiscoveryFetch }),
@@ -1948,6 +1950,7 @@ program.action(async (opts: CliOptions): Promise<void> => {
       onProgress: ({ candidate, completed, total, scored, unreachable, error }): void => {
         const result = scored ?? unreachable
         if (result) writer.add(result)
+        else errorCount += 1
         process.stderr.write(`[${completed}/${total}] ${candidate.name}: ${describeOutcome({ scored, unreachable, error })}\n`)
       },
     }).finally(async () => {
@@ -1955,13 +1958,14 @@ program.action(async (opts: CliOptions): Promise<void> => {
       await closeBrowser()
     })
 
-    const summary = await writer.finish()
+    const summary = await writer.finish(errorCount === 0)
     const { coverage } = summary
     process.stdout.write(
       `Scored ${coverage.scoredCount} candidate(s) -> ${path.join(plan.outDir, CANDIDATES_FILE)}` +
         (coverage.unreachableCount ? ` (${coverage.unreachableCount} unreachable -> ${UNREACHABLE_FILE})` : '') +
         `, ${coverage.pitchCount} to pitch` +
         (visualScorer ? `, visual scoring cost $${visualScorer.costUsd().toFixed(2)}` : '') +
+        (errorCount ? `, ${errorCount} errored and left for --resume` : '') +
         '\n'
     )
     const funnel = formatRunFunnel(summary) + `Run summary -> ${path.join(plan.outDir, RUN_SUMMARY_FILE)}\n`
