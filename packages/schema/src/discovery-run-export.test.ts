@@ -32,6 +32,7 @@ const runExport = (area: SearchArea): DiscoveryRunExport => ({
   area,
   ranAt: '2026-11-21T14:00:00.000Z',
   pitchThreshold: 81,
+  maybeThreshold: 86,
   coverage: {
     foundCount: 120,
     dedupedCount: 100,
@@ -43,6 +44,7 @@ const runExport = (area: SearchArea): DiscoveryRunExport => ({
     socialPageCount: 0,
     blockedCount: 2,
     pitchCount: 30,
+    maybeCount: 12,
     truncatedQueries: ['plumber 23451'],
     failedQueries: [],
   },

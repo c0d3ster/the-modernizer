@@ -10,6 +10,7 @@ import { Command } from 'commander'
 import {
   CSV_LIST_SEPARATOR,
   DISCOVERY_RUN_EXPORT_VERSION,
+  MAYBE_THRESHOLD,
   PITCH_THRESHOLD,
   detectedProjectFeatureSchema,
   discoveryRunExportSchema,
@@ -225,7 +226,7 @@ interface DiscoveredRun {
   city: string
   state: string
   area: SearchArea
-  coverage: Omit<RunCoverageExport, 'deadSiteCount' | 'socialPageCount' | 'blockedCount'>
+  coverage: Omit<RunCoverageExport, 'deadSiteCount' | 'socialPageCount' | 'blockedCount' | 'maybeCount'>
 }
 
 // The payload needs the search area and the Places funnel, which a --from-candidates run doesn't have
@@ -292,12 +293,14 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
     area,
     ranAt: summary.ranAt,
     pitchThreshold: PITCH_THRESHOLD,
+    maybeThreshold: MAYBE_THRESHOLD,
     // Counted from the rows, so files written before site_status existed still add up
     coverage: {
       ...coverage,
       deadSiteCount: countKind('dead_site'),
       socialPageCount: countKind('social_page'),
       blockedCount: countKind('unreachable'),
+      maybeCount: scored.filter(({ score }) => score !== null && score >= PITCH_THRESHOLD && score < MAYBE_THRESHOLD).length,
     },
     leads: [
       ...scored,

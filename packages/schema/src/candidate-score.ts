@@ -20,6 +20,13 @@ export type CompositeSignal = keyof typeof COMPOSITE_WEIGHTS
 /** Pitch a site whose composite is below this. Calibrated on the bench; recheck as more cities are rated. */
 export const PITCH_THRESHOLD = 81
 
+/**
+ * A site from PITCH_THRESHOLD up to (not including) this is a maybe: worth a look, not a sure pitch.
+ * On the bench (48 sites) 81-86 held 5 of the 6 hand-rated yeses above 81, 7 of 16 maybes and 3 of 8
+ * nos; above 86 maybes and nos overlap too much for a score to split them.
+ */
+export const MAYBE_THRESHOLD = 86
+
 // One row of the market-discovery pipeline's candidates.csv. Keys match the columns in
 // docs/market-discovery.md "Output Format" > candidates.csv exactly, in order, so the CSV
 // writer (scripts/discover-candidates.ts), the modernization report, and outreach all

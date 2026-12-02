@@ -273,7 +273,9 @@ final = visual × 0.5
       + best_practices × 0.1
 ```
 
-**Pitch when `final` is below 81.** The weights and cutoff live in `@modernizer/schema` (`COMPOSITE_WEIGHTS`, `PITCH_THRESHOLD`) so the scorer and the modernization report share them.
+**Pitch when `final` is below 81, maybe from 81 up to 86.** The weights and cutoffs live in `@modernizer/schema` (`COMPOSITE_WEIGHTS`, `PITCH_THRESHOLD`, `MAYBE_THRESHOLD`) so the scorer, the modernization report and the lead map share them.
+
+**Why a maybe tier.** On the bench rebuilt with real composites (48 sites, `scripts/composite-bench.ts`), everything below 81 is a yes or maybe (18 yes, 2 maybe, 0 no), but 6 of the 24 yeses score above 81. The 81-86 band holds 5 of those 6, 7 of 16 maybes and 3 of 8 nos. Above 86, maybes and nos overlap too much for any cutoff to split them (the composite ranks a maybe below a no only 64% of the time), so the map leaves them gray. On Virginia Beach 23464 the tier adds 50 leads to the 146 pitches.
 
 **Missing signals** (no `PSI_API_KEY`, a failed PSI call, no `ANTHROPIC_API_KEY`, a site that blocks the browser) drop out, and the remaining weights are scaled up to fill their share, so the score stays on the 0-100 scale. The `notes` column says which signals were left out.
 

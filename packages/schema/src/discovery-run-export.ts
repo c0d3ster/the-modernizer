@@ -83,6 +83,8 @@ export const runCoverageSchema = z.object({
   socialPageCount: count,
   blockedCount: count,
   pitchCount: count,
+  // Scored from pitchThreshold up to maybeThreshold
+  maybeCount: count,
   // Queries that hit the 60-result cap
   truncatedQueries: z.array(z.string()),
   // Queries that errored, so the run is missing their results. push-run only sends a run with
@@ -99,6 +101,8 @@ export const discoveryRunExportSchema = z.object({
   area: searchAreaSchema,
   ranAt: z.string().datetime(),
   pitchThreshold: z.number(),
+  // Stored per run like pitchThreshold, so old runs keep their meaning
+  maybeThreshold: z.number(),
   coverage: runCoverageSchema,
   leads: z.array(leadSchema),
 })

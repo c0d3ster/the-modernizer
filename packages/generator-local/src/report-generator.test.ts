@@ -123,11 +123,19 @@ describe('generateReport', () => {
     expect(report).toContain('| IE compatibility meta tag | Yes |')
   })
 
-  it('labels a score at or above the threshold as already fairly modern', () => {
+  it('labels a score from the pitch threshold up to the maybe threshold as a maybe', () => {
     const report = generateReport(schema, nav, {
       ...scoredStaticOnly,
       score: 81,
     })
-    expect(report).toContain('Above the pitch threshold of 81: already fairly modern')
+    expect(report).toContain('Maybe: between the pitch threshold of 81 and 86')
+  })
+
+  it('labels a score at or above the maybe threshold as already fairly modern', () => {
+    const report = generateReport(schema, nav, {
+      ...scoredStaticOnly,
+      score: 86,
+    })
+    expect(report).toContain('Above the maybe threshold of 86: already fairly modern')
   })
 })

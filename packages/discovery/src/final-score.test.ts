@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { computeFinalScore, FINAL_SCORE_WEIGHTS, PITCH_THRESHOLD } from './final-score.js'
+import { computeFinalScore, FINAL_SCORE_WEIGHTS, MAYBE_THRESHOLD, PITCH_THRESHOLD } from './final-score.js'
 import type { PsiScoreResult } from './psi-score.js'
 
 const psiScore: PsiScoreResult = { score: 80, performance: 30, seo: 90, accessibility: 80, bestPractices: 100, code: 60 }
@@ -33,5 +33,13 @@ describe('computeFinalScore', () => {
   it('pitches below the threshold only', () => {
     const at = computeFinalScore({ visual: PITCH_THRESHOLD, staticScore: PITCH_THRESHOLD, psiScore: null })
     expect(at.pitch).toBe(false)
+  })
+
+  it('marks a maybe from the pitch threshold up to, not including, the maybe threshold', () => {
+    const maybeAt = (score: number): boolean => computeFinalScore({ visual: score, staticScore: score, psiScore: null }).maybe
+    expect(maybeAt(PITCH_THRESHOLD - 0.1)).toBe(false)
+    expect(maybeAt(PITCH_THRESHOLD)).toBe(true)
+    expect(maybeAt(MAYBE_THRESHOLD - 0.1)).toBe(true)
+    expect(maybeAt(MAYBE_THRESHOLD)).toBe(false)
   })
 })
