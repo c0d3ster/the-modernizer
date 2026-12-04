@@ -107,8 +107,9 @@ const unreachableRowSchema = placeRowSchema.extend({
 type UnreachableRow = z.infer<typeof unreachableRowSchema>
 
 // Dead and parked sites and social pages are leads (they need a site); a blocked one may be fine
-const unreachableKind = ({ site_status }: UnreachableRow): 'dead_site' | 'social_page' | 'unreachable' => {
-  if (site_status === 'dead' || site_status === 'parked') return 'dead_site'
+const unreachableKind = ({ site_status }: UnreachableRow): 'dead_site' | 'parked_domain' | 'social_page' | 'unreachable' => {
+  if (site_status === 'dead') return 'dead_site'
+  if (site_status === 'parked') return 'parked_domain'
   if (site_status === 'social') return 'social_page'
   return 'unreachable'
 }
@@ -226,7 +227,10 @@ interface DiscoveredRun {
   city: string
   state: string
   area: SearchArea
-  coverage: Omit<RunCoverageExport, 'deadSiteCount' | 'socialPageCount' | 'blockedCount' | 'maybeCount'>
+  coverage: Omit<
+    RunCoverageExport,
+    'deadSiteCount' | 'parkedDomainCount' | 'socialPageCount' | 'blockedCount' | 'maybeCount'
+  >
 }
 
 // The payload needs the search area and the Places funnel, which a --from-candidates run doesn't have
@@ -298,6 +302,7 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
     coverage: {
       ...coverage,
       deadSiteCount: countKind('dead_site'),
+      parkedDomainCount: countKind('parked_domain'),
       socialPageCount: countKind('social_page'),
       blockedCount: countKind('unreachable'),
       maybeCount: scored.filter(({ pitch, score }) => !pitch && score !== null && score >= PITCH_THRESHOLD && score < MAYBE_THRESHOLD)

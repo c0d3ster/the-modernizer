@@ -1003,7 +1003,8 @@ describe('run coverage', () => {
         skippedKnownCount: 0,
         scoredCount: 2,
         unreachableCount: 1,
-        deadSiteCount: 1,
+        deadSiteCount: 0,
+        parkedDomainCount: 1,
         socialPageCount: 0,
         blockedCount: 0,
         pitchCount: 1,
@@ -1014,7 +1015,7 @@ describe('run coverage', () => {
     })
 
     expect(formatRunFunnel(summary)).toBe(
-      'Funnel: found 7, deduped 6, filtered 2, skippedKnown 0, scored 2, unreachable 1 (dead or parked 1, social page 0, blocked 0), pitch 1\n' +
+      'Funnel: found 7, deduped 6, filtered 2, skippedKnown 0, scored 2, unreachable 1 (dead 0, parked 1, social page 0, blocked 0), pitch 1\n' +
         'Truncated queries (hit the 60-result cap, need a finer split):\n' +
         '  plumber 23451 VA\n'
     )
@@ -1064,7 +1065,8 @@ describe('run coverage', () => {
         skippedKnownCount: 0,
         scoredCount: 2,
         unreachableCount: 1,
-        deadSiteCount: 1,
+        deadSiteCount: 0,
+        parkedDomainCount: 1,
         socialPageCount: 0,
         blockedCount: 0,
         pitchCount: 1,
@@ -1074,7 +1076,7 @@ describe('run coverage', () => {
       queries: null,
     })
     expect(formatRunFunnel(summary)).toBe(
-      'Funnel: found -, deduped -, filtered -, skippedKnown 0, scored 2, unreachable 1 (dead or parked 1, social page 0, blocked 0), pitch 1\n'
+      'Funnel: found -, deduped -, filtered -, skippedKnown 0, scored 2, unreachable 1 (dead 0, parked 1, social page 0, blocked 0), pitch 1\n'
     )
   })
 })
@@ -1272,7 +1274,8 @@ describe('RunWriter and --resume', () => {
       scoredCount: 2,
       pitchCount: 1,
       unreachableCount: 1,
-      deadSiteCount: 1,
+      deadSiteCount: 0,
+      parkedDomainCount: 1,
       blockedCount: 0,
     })
     expect(await readJson(path.join(dir, 'run-summary.json'))).toMatchObject({ scoringComplete: true })

@@ -292,7 +292,7 @@ describe('social pages', () => {
           { siteStatus: 'blocked', detail: 'HTTP 403' },
         ],
       })
-    ).toEqual({ scoredCount: 1, pitchCount: 0, unreachableCount: 4, deadSiteCount: 2, socialPageCount: 1, blockedCount: 1 })
+    ).toEqual({ scoredCount: 1, pitchCount: 0, unreachableCount: 4, deadSiteCount: 1, parkedDomainCount: 1, socialPageCount: 1, blockedCount: 1 })
   })
 })
 
