@@ -572,7 +572,8 @@ export interface HomepageFetch {
 // Why a site with a website on Google can't be scored. None of these are dropped:
 // - dead: the site doesn't load (DNS, refused or broken connection, TLS, 4xx/5xx, not HTML).
 //   They need a new site, so they're leads like greenfield.
-// - parked: the domain loads a registrar or parking lander instead of the business. Same as dead.
+// - parked: the domain loads a registrar parking or for-sale lander instead of the business. A lead
+//   like dead, sent as its own kind (parked_domain): the business may still own the domain.
 // - blocked: a bot check or rate limit answered instead. The site may be fine; review by hand.
 // - social: Google's website field is a social profile (a Facebook page), so the business has
 //   no site of its own. A lead like greenfield, kept apart because the page is a contact point.
@@ -976,8 +977,9 @@ export const writeCandidatesCsv = async (
 }
 
 // Candidates whose site couldn't be scored are not dropped: unreachable.csv keeps them with
-// why (site_status: dead, parked or blocked). A dead or parked site is a lead like greenfield;
-// a blocked one may be fine and needs a look by hand. New columns go at the end so older files
+// why (site_status: dead, parked, social or blocked). Dead and parked sites and social pages are
+// leads like greenfield, each sent as its own kind; a blocked one may be fine and needs a look by
+// hand. New columns go at the end so older files
 // still parse.
 export const UNREACHABLE_CSV_HEADER = [
   'business_name',
