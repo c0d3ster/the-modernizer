@@ -572,7 +572,8 @@ export interface HomepageFetch {
 // Why a site with a website on Google can't be scored. None of these are dropped:
 // - dead: the site doesn't load (DNS, refused or broken connection, TLS, 4xx/5xx, not HTML).
 //   They need a new site, so they're leads like greenfield.
-// - parked: the domain loads a registrar or parking lander instead of the business. Same as dead.
+// - parked: the domain loads a registrar parking or for-sale lander instead of the business. A lead
+//   like dead, sent as its own kind (parked_domain): the business may still own the domain.
 // - blocked: a bot check or rate limit answered instead. The site may be fine; review by hand.
 // - social: Google's website field is a social profile (a Facebook page), so the business has
 //   no site of its own. A lead like greenfield, kept apart because the page is a contact point.
@@ -976,8 +977,9 @@ export const writeCandidatesCsv = async (
 }
 
 // Candidates whose site couldn't be scored are not dropped: unreachable.csv keeps them with
-// why (site_status: dead, parked or blocked). A dead or parked site is a lead like greenfield;
-// a blocked one may be fine and needs a look by hand. New columns go at the end so older files
+// why (site_status: dead, parked, social or blocked). Dead and parked sites and social pages are
+// leads like greenfield, each sent as its own kind; a blocked one may be fine and needs a look by
+// hand. New columns go at the end so older files
 // still parse.
 export const UNREACHABLE_CSV_HEADER = [
   'business_name',
@@ -1037,10 +1039,12 @@ export interface RunCoverage {
   filteredCount: number | null
   skippedKnownCount: number
   scoredCount: number
-  // Every candidate whose site couldn't be scored: deadSiteCount + socialPageCount + blockedCount
+  // Every candidate whose site couldn't be scored: deadSiteCount + parkedDomainCount + socialPageCount + blockedCount
   unreachableCount: number
-  // Dead or parked sites: leads that need a new site
+  // Sites that don't load: leads that need a new site
   deadSiteCount: number
+  // Parking or for-sale pages: leads that need a site
+  parkedDomainCount: number
   // A social profile (a Facebook page) instead of a website: leads that need a site
   socialPageCount: number
   // Bot checks and rate limits: the site may be fine
@@ -1078,6 +1082,7 @@ export const runSummaryFileSchema = z.object({
     scoredCount: z.number(),
     unreachableCount: z.number(),
     deadSiteCount: z.number().default(0),
+    parkedDomainCount: z.number().default(0),
     socialPageCount: z.number().default(0),
     blockedCount: z.number().default(0),
     pitchCount: z.number(),
@@ -1117,7 +1122,13 @@ export const RUN_SUMMARY_FILE = 'run-summary.json'
 
 export type ScoringCounts = Pick<
   RunCoverage,
-  'scoredCount' | 'unreachableCount' | 'deadSiteCount' | 'socialPageCount' | 'blockedCount' | 'pitchCount'
+  | 'scoredCount'
+  | 'unreachableCount'
+  | 'deadSiteCount'
+  | 'parkedDomainCount'
+  | 'socialPageCount'
+  | 'blockedCount'
+  | 'pitchCount'
 >
 
 export const countScoring = ({
@@ -1134,7 +1145,8 @@ export const countScoring = ({
   return {
     scoredCount,
     unreachableCount: unreachable.length,
-    deadSiteCount: count('dead', 'parked'),
+    deadSiteCount: count('dead'),
+    parkedDomainCount: count('parked'),
     socialPageCount: count('social'),
     blockedCount: count('blocked'),
     pitchCount,
@@ -1204,7 +1216,7 @@ export const formatRunFunnel = ({ coverage }: RunSummary): string => {
     `Funnel: found ${count(coverage.foundCount)}, deduped ${count(coverage.dedupedCount)}, ` +
     `filtered ${count(coverage.filteredCount)}, skippedKnown ${coverage.skippedKnownCount}, ` +
     `scored ${coverage.scoredCount}, unreachable ${coverage.unreachableCount} ` +
-    `(dead or parked ${coverage.deadSiteCount}, social page ${coverage.socialPageCount}, blocked ${coverage.blockedCount}), ` +
+    `(dead ${coverage.deadSiteCount}, parked ${coverage.parkedDomainCount}, social page ${coverage.socialPageCount}, blocked ${coverage.blockedCount}), ` +
     `pitch ${coverage.pitchCount}\n`
   const listed = (heading: string, queries: string[] | null): string =>
     queries?.length ? `${heading}:\n` + queries.map((query) => `  ${query}\n`).join('') : ''

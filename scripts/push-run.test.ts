@@ -176,13 +176,13 @@ describe('buildRunExport', () => {
       area: { kind: 'zips', zips: ['23451'] },
       pitchThreshold: 81,
       maybeThreshold: 86,
-      coverage: { maybeCount: 0, foundCount: 60, truncatedQueries: ['plumber 23451'], deadSiteCount: 1, socialPageCount: 1, blockedCount: 1 },
+      coverage: { maybeCount: 0, foundCount: 60, truncatedQueries: ['plumber 23451'], deadSiteCount: 0, parkedDomainCount: 1, socialPageCount: 1, blockedCount: 1 },
     })
     expect(payload.leads.map(({ kind, placeId }) => `${kind}:${placeId}`)).toEqual([
       'scored:scored-1',
       'greenfield:greenfield-1',
       'unreachable:unreachable-1',
-      'dead_site:parked-1',
+      'parked_domain:parked-1',
       'social_page:social-1',
     ])
     expect(payload.leads[0]).toMatchObject({
@@ -226,7 +226,7 @@ describe('buildRunExport', () => {
     )
     const payload = await buildRunExport(dir)
     expect(payload.leads.at(-1)).toMatchObject({ kind: 'unreachable', placeId: 'old-1', notes: '' })
-    expect(payload.coverage).toMatchObject({ deadSiteCount: 0, socialPageCount: 0, blockedCount: 1 })
+    expect(payload.coverage).toMatchObject({ deadSiteCount: 0, parkedDomainCount: 0, socialPageCount: 0, blockedCount: 1 })
   })
 
   it('refuses a run that is still scoring or was stopped partway', async () => {

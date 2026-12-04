@@ -41,6 +41,7 @@ const runExport = (area: SearchArea): DiscoveryRunExport => ({
     scoredCount: 70,
     unreachableCount: 5,
     deadSiteCount: 3,
+    parkedDomainCount: 0,
     socialPageCount: 0,
     blockedCount: 2,
     pitchCount: 30,
