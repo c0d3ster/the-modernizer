@@ -31,11 +31,11 @@ export const searchAreaSchema = z.discriminatedUnion('kind', [
 const count = z.number().int().nonnegative()
 const signal = z.number().min(0).max(100).nullable()
 
-// dead_site: Google lists a website but it doesn't load or is a parked domain, so the business
-// needs a new site. social_page: the listed website is a social profile (a Facebook page), so the
+// dead_site: Google lists a website but it doesn't load, so the business needs a new site.
+// parked_domain: the domain resolves to a parking or for-sale page instead of a site. social_page: the listed website is a social profile (a Facebook page), so the
 // business has no site of its own. unreachable: a bot check or rate limit answered; the site may
 // be fine.
-export const LEAD_KINDS = ['scored', 'greenfield', 'dead_site', 'social_page', 'unreachable'] as const
+export const LEAD_KINDS = ['scored', 'greenfield', 'dead_site', 'parked_domain', 'social_page', 'unreachable'] as const
 
 export const leadSignalsSchema = z.object({
   visual: signal,
@@ -77,9 +77,10 @@ export const runCoverageSchema = z.object({
   filteredCount: count,
   skippedKnownCount: count,
   scoredCount: count,
-  // deadSiteCount + blockedCount
+  // deadSiteCount + parkedDomainCount + socialPageCount + blockedCount
   unreachableCount: count,
   deadSiteCount: count,
+  parkedDomainCount: count,
   socialPageCount: count,
   blockedCount: count,
   pitchCount: count,
