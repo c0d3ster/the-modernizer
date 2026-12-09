@@ -89,6 +89,10 @@ Spec reference: docs/market-discovery.md defines the discovery pipeline, scoring
   - Depends on: N2, #17, c0d3ster 12 (scan request routes)
   - Waits on: c0d3ster 12 (scan request routes)
   - PRD: docs/prd/lead-map.md N3
+- [ ] Tentative, next phase: Generic Docker image of the CLI. A Dockerfile and published image with Node, pnpm, the built CLI and Playwright Chromium, so any project can run modernizer commands (e.g. `pull-scans`, `discover`, `push-run`) in a container. Holds no project-specific settings: target URLs, tokens and API keys come from env at run time. Acceptance: `docker run` with env set runs `pull-scans --help` and a small mocked scan; the image build is in CI; README documents the env vars. Source: c0d3ster C0D-23, which runs this image on Cloudflare Containers from c0d3ster's own Worker.
+  - Proposed stack: map-scan (after N3)
+  - Depends on: N3
+  - Open decision: registry (GitHub Container Registry or Cloudflare's), and whether Chromium comes from the Playwright base image or is installed on a slim Node image.
 - [ ] Tentative, next phase: Lead map N4: Cost estimate. `--estimate` prints tiles x verticals x pages x the Places price without searching; c0d3ster's pre-scan estimate uses or mirrors it. Source: lead-map PRD.
   - Proposed stack: map-scan (after N1, parallel to N2)
   - Depends on: N1, #18
