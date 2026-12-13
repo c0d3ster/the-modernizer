@@ -81,8 +81,37 @@ interface Lead {
   platform: string[]       // e.g. ["WordPress", "Elementor"]; empty for greenfield and unreachable
   detectedFeatures: DetectedProjectFeature[]   // from inspections.json; feeds c0d3ster's leads.detected_features
   screenshotUrl: string | null   // optional, uploaded to R2 on push
+  hasLogo: boolean | null        // null when not inspected
+  siteContent: LeadSiteContent | null   // null for leads with no site; see "Site content"
 }
 ```
+
+## Site content
+
+So a converted lead's project request can start from what the business already has, inspection captures its site content alongside the score (#20). It's built from the homepage plus up to two linked pages (about, contact) with the extractor's deterministic parts, so it adds no LLM cost.
+
+```ts
+interface LeadSiteContent {
+  capturedAt: string
+  siteName: string
+  tagline?: string
+  description?: string          // meta description
+  headline?: string             // first h1
+  about?: string                // max 1,500 chars
+  logoUrl?: string
+  faviconUrl?: string
+  heroCandidates: string[]      // up to 3, best first
+  images: SiteImage[]           // photos and the logo, max 24
+  brandColors?: BrandColors
+  fonts: string[]
+  nav: NavItem[]                // top level, max 12
+  footer?: SiteFooterInfo       // phone, email, address
+  socials: { platform: string; url: string }[]
+  hours?: string
+}
+```
+
+Images are source URLs, not files. c0d3ster downloads only the ones you pick, into R2, when it converts a lead to a project request, so storage grows with conversions rather than with every scanned lead. The screenshot is the exception: it's generated during inspection, so it's still uploaded, for scored leads only.
 
 ## Run coverage
 
@@ -133,3 +162,4 @@ Not part of M1-M7. Picking an area on c0d3ster's map and scanning it, instead of
 
 1. ZIPs for M1 are typed on the command line (`--zips 23451,23452`), no per-city config or dataset. Map-based scans (above) are the long-term replacement.
 2. `C0D3STER_URL` and `DISCOVERY_INGEST_TOKEN` live in the repo-root `.env`, next to the CLI's other keys. The token is a shared secret: the same random value is set in c0d3ster's env, and its ingest and known-leads routes reject requests without it.
+3. Site content is captured as data and image URLs (#20). Only the screenshot is uploaded; logo, hero and other images are copied into c0d3ster's R2 at conversion.
