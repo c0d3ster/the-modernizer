@@ -68,7 +68,7 @@ export const detectFeatures = (platformPatterns: ReadonlyArray<readonly [string,
   const ORDERING: readonly Vendor[] = [
     ['Toast', /toasttab/i], ['ChowNow', /chownow/i], ['Slice', /slicelife/i], ['DoorDash', /doordash/i], ['Grubhub', /grubhub/i], ['Uber Eats', /ubereats/i],
     ['BentoBox', /getbento|bentobox/i], ['Olo', /olo\.com/i], ['Square Online', /square\.site|squareup\.com\/store/i], ['Clover', /clover\.com\/online-ordering/i],
-    ['Shopify', /cdn\.shopify\.com/i], ['WooCommerce', /woocommerce/i], ['Ecwid', /ecwid/i],
+    ['Shopify', /cdn\.shopify\.com/i], ['WooCommerce', /woocommerce/i], ['Ecwid', /ecwid/i], ['Menufy', /menufy|hungerrush/i],
   ]
   const STORE_PLATFORMS = new Set(['Shopify', 'WooCommerce', 'Ecwid'])
   const PAYMENTS: readonly Vendor[] = [
@@ -100,6 +100,12 @@ export const detectFeatures = (platformPatterns: ReadonlyArray<readonly [string,
     ...allLinks,
     ...[...document.querySelectorAll('script[src]')].flatMap((s) => (s instanceof HTMLScriptElement ? [s.src] : [])),
     ...iframes.map((f) => f.src),
+  ].join(' ')
+  // Hosted ordering sites (Menufy) serve the whole site from the restaurant's own domain, so the only
+  // trace is often their asset CDN. Scoped to ordering so images and stylesheets don't sway other vendors.
+  const assetSources = [
+    ...[...document.querySelectorAll('img[src]')].flatMap((i) => (i instanceof HTMLImageElement ? [i.src] : [])),
+    ...[...document.querySelectorAll('link[href]')].flatMap((l) => (l instanceof HTMLLinkElement ? [l.href] : [])),
   ].join(' ')
   const inlineScripts = [...document.querySelectorAll('script:not([src])')].map((s) => s.textContent ?? '').join(' ')
 
@@ -156,7 +162,7 @@ export const detectFeatures = (platformPatterns: ReadonlyArray<readonly [string,
       return false
     }
   }) || /add to (cart|bag)/i.test(text)
-  const orderingVendor = vendorIn(sources, ORDERING)
+  const orderingVendor = vendorIn(sources, ORDERING) ?? vendorIn(assetSources, ORDERING)
   const ordering = orderingVendor && STORE_PLATFORMS.has(orderingVendor) && !storeEvidence ? null : orderingVendor
 
   const payLink = [...document.querySelectorAll('a[href]')].some((a) => /pay (my|your) bill|make a payment|pay online|online payment/i.test(innerTextOf(a)))

@@ -23,6 +23,11 @@ const PAGES: Record<string, string> = {
   '/woo-plugin': page(`${filler}<script src="/wp-content/plugins/woocommerce/assets/js/frontend.js"></script>`),
   // Toast is restaurant ordering, not table booking.
   '/toast': page(`<nav><a href="https://order.toasttab.com/online/fixture">Order online</a></nav>${filler}`),
+  // Menufy hosts the whole site on the restaurant's domain; only its asset CDN gives it away.
+  '/menufy': page(
+    `<nav><a href="/menu">Menu</a><a href="/order">Order online</a></nav><img src="/static.hungerrush.com/menufy/logo.png" alt="">${filler}`,
+    '<link rel="stylesheet" href="/static.hungerrush.com/menufy/site.css">'
+  ),
   // A wide element with overflow-x hidden on body can't be scrolled to by a visitor.
   '/overflow-hidden': page(`<div style="width:3000px">${filler}</div>`, '<style>html,body{overflow-x:hidden}</style>'),
   '/overflow-real': page(`<div style="width:3000px">${filler}</div>`),
@@ -100,6 +105,12 @@ describe('inspectSite', { timeout: 60_000 }, () => {
     const result = await inspect('/toast', ['desktop'])
     expect(desktopView(result)?.features?.booking).toBeNull()
     expect(result.projectFeatures).toContainEqual({ feature: 'ecommerce_platform_integration', label: 'E-Commerce Platform Integration', detail: 'Online ordering (Toast)' })
+  })
+
+  it('reports Menufy ordering from its asset CDN on a self-hosted homepage', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const result = await inspect('/menufy', ['desktop'])
+    expect(desktopView(result)?.features?.ordering).toBe('Menufy')
   })
 
   it('reports sideways scroll only when a visitor can actually scroll', async (ctx) => {
