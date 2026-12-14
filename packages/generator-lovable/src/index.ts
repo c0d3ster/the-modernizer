@@ -1,14 +1,32 @@
 import { exec } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { MenuBlock, SiteSchema } from '@modernizer/schema'
 
 const LOVABLE_BUILD_URL = 'https://lovable.dev/'
 const PROMPT_LIMIT = 50_000
 
+/**
+ * A local page that redirects to the Lovable URL. The URL carries the whole prompt, so passing it on
+ * the command line breaks: cmd.exe caps a command at 8,191 characters and a menu-heavy prompt runs
+ * far past that. The opener only ever sees this file's short path.
+ */
+export const writeRedirectPage = (url: string, dir = tmpdir()): string => {
+  const file = join(dir, `modernizer-lovable-${Date.now()}.html`)
+  const target = JSON.stringify(url).replace(/</g, '\\u003c')
+  writeFileSync(file, `<!doctype html><meta charset="utf-8"><title>Opening Lovable...</title><script>location.replace(${target})</script>`)
+  return file
+}
+
 const openBrowser = (url: string): void => {
-  const cmd = process.platform === 'win32' ? `start "" "${url}"`
-    : process.platform === 'darwin' ? `open "${url}"`
-    : `xdg-open "${url}"`
-  exec(cmd)
+  const file = writeRedirectPage(url)
+  const cmd = process.platform === 'win32' ? `start "" "${file}"`
+    : process.platform === 'darwin' ? `open "${file}"`
+    : `xdg-open "${file}"`
+  exec(cmd, (err) => {
+    if (err) process.stderr.write(`Couldn't open the browser (${err.message}). Open this file in it: ${file}\n`)
+  })
 }
 
 // The menu in full: the original is drawn by the ordering vendor's script, so Lovable can't read it
