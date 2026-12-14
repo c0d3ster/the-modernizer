@@ -159,17 +159,18 @@ describe('menu pages', () => {
     expect(html).not.toContain('Coffee')
   })
 
-  it('keeps the home page as it is, adding the menu after its content', () => {
-    expect(withMenu({ archetype: PageArchetype.Home, blocks: [ABOUT] }, MENU, true)).toEqual({ archetype: PageArchetype.Home, blocks: [ABOUT, MENU], menuPage: false })
+  it('adds the menu to the end of a page that is not the Menu page, keeping its title and type', () => {
+    expect(withMenu({ archetype: PageArchetype.Contact, blocks: [ABOUT] }, MENU, false)).toEqual({ archetype: PageArchetype.Contact, blocks: [ABOUT, MENU], menuPage: false })
   })
 
-  it('makes any other page the Menu page, keeping its content between a "Menu" hero and the menu', () => {
+  it('gives the Menu page a "Menu" hero in place of its leading hero only, keeping later bands', () => {
     const ownHero = { type: 'hero' as const, heading: '17 HANDS COFFEE' }
-    expect(withMenu({ archetype: PageArchetype.Contact, blocks: [ownHero, ABOUT] }, MENU, false)).toEqual({
+    const catering = { type: 'hero' as const, heading: 'Catering available', ctaText: 'Call us', ctaUrl: 'tel:+17576481777' }
+    expect(withMenu({ archetype: PageArchetype.Contact, blocks: [ownHero, ABOUT, catering] }, MENU, true)).toEqual({
       archetype: PageArchetype.Generic,
-      blocks: [{ type: 'hero', heading: 'Menu', compact: true }, ABOUT, MENU],
+      blocks: [{ type: 'hero', heading: 'Menu', compact: true }, ABOUT, catering, MENU],
       menuPage: true,
     })
-    expect(withMenu({ archetype: PageArchetype.Generic, blocks: [] }, MENU, false).blocks).toEqual([{ type: 'hero', heading: 'Menu', compact: true }, MENU])
+    expect(withMenu({ archetype: PageArchetype.Generic, blocks: [] }, MENU, true).blocks).toEqual([{ type: 'hero', heading: 'Menu', compact: true }, MENU])
   })
 })
