@@ -40,6 +40,9 @@ export const collectImageHostnames = (schema: SiteSchema): string[] => {
       case 'logo_cloud':
         block.logos.forEach((l) => tryAdd(l.imageUrl))
         break
+      case 'menu':
+        block.categories.forEach((c) => c.items.forEach((item) => tryAdd(item.imageUrl)))
+        break
     }
   }
 

@@ -12,6 +12,7 @@ import {
   PricingTableBlock,
   LogoCloudBlock,
   EmbedBlock,
+  MenuBlock,
   GenericSection,
 } from '@modernizer/ui/blocks'
 import { Navbar, Footer } from '@modernizer/ui/layout'
@@ -129,6 +130,26 @@ const Page = () => {
           { name: 'Vercel', imageUrl: 'https://placehold.co/120x40/ffffff/64748b?text=Vercel' },
           { name: 'Netlify', imageUrl: 'https://placehold.co/120x40/ffffff/64748b?text=Netlify' },
           { name: 'Cloudflare', imageUrl: 'https://placehold.co/120x40/ffffff/64748b?text=Cloudflare' },
+        ],
+      }} />
+
+      <MenuBlock block={{
+        type: 'menu',
+        heading: 'Menu',
+        orderUrl: 'https://example.com/order',
+        categories: [
+          {
+            name: 'Espresso',
+            items: [
+              { name: 'Latte', price: '$5.04+', imageUrl: 'https://placehold.co/160x160/e2e8f0/64748b?text=Latte' },
+              { name: 'Americano', price: '$3.91+', modifiersNote: 'Choice of size and extra shots' },
+            ],
+          },
+          {
+            name: 'Baked Goods',
+            description: 'Baked fresh every morning',
+            items: [{ name: 'Pecan Sticky Bun', description: 'Ooey gooey goodness', price: '$7.35' }],
+          },
         ],
       }} />
 

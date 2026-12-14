@@ -22,6 +22,7 @@ const blockTypeLabel: Record<string, string> = {
   pricing: 'Pricing table',
   contact_info: 'Contact info',
   logo_cloud: 'Logo cloud',
+  menu: 'Menu',
   timeline: 'Timeline',
   generic_section: 'Generic section (fallback)',
 }
