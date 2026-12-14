@@ -799,12 +799,26 @@ export interface ScoringResult {
 export const candidateSlug = (name: string): string =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'site'
 
-// A linked page for site content: only one that loaded as the business's page
-const contentPageFetcher =
-  (fetchPage: PageFetcher) =>
+// A lead's screenshot prefix: the name for readability plus the place_id, so two businesses with
+// the same name (or the same first 60 characters) never share a screenshot
+export const screenshotSlug = (name: string, placeId: string): string =>
+  `${candidateSlug(name)}-${placeId.replace(/[^A-Za-z0-9_-]/g, '')}`
+
+const pageKey = (url: string): string => {
+  const { hostname, pathname, search } = new URL(url)
+  return `${hostname.toLowerCase().replace(/^www\./, '')}${pathname.replace(/\/+$/, '')}${search}`
+}
+const siteKey = (url: string): string => new URL(url).hostname.toLowerCase().replace(/^www\./, '')
+
+// A linked page for site content: only one that loaded as the business's own page. One that
+// redirected back to the homepage or off the site (a Facebook page) isn't the about or contact page.
+export const contentPageFetcher =
+  (fetchPage: PageFetcher, homeUrl: string) =>
   async (url: string): Promise<SitePage | null> => {
     const { page } = settle(await fetchPage(url))
-    return page && !classifyLoadedPage(page.html) ? { url: page.finalUrl, rawHtml: page.html } : null
+    if (!page || classifyLoadedPage(page.html)) return null
+    if (siteKey(page.finalUrl) !== siteKey(homeUrl) || pageKey(page.finalUrl) === pageKey(homeUrl)) return null
+    return { url: page.finalUrl, rawHtml: page.html }
   }
 
 export const scoreCandidate = async (
@@ -815,7 +829,7 @@ export const scoreCandidate = async (
     fetchSnapshots = fetchCdxSnapshots,
     fetchPsi = fetchPsiScore,
     scoreVisual,
-    captureContent = (home): Promise<LeadSiteContent> => captureSiteContent(home, contentPageFetcher(fetchPage)),
+    captureContent = (home): Promise<LeadSiteContent> => captureSiteContent(home, contentPageFetcher(fetchPage, home.url)),
     now = new Date(),
   }: ScoringOptions = {}
 ): Promise<ScoredCandidate | UnreachableCandidate> => {
@@ -843,7 +857,7 @@ export const scoreCandidate = async (
   // when unavailable; a capture that fails doesn't fail the score.
   const [psi, visual, siteContent] = await Promise.all([
     fetchPsi(homepage.url),
-    scoreVisual ? scoreVisual(homepage.url, candidateSlug(candidate.name)) : null,
+    scoreVisual ? scoreVisual(homepage.url, screenshotSlug(candidate.name, candidate.placeId)) : null,
     captureContent({ url: homepage.url, rawHtml: homepage.html }).catch(() => null),
   ])
   const final = computeFinalScore({ visual: visual?.points ?? null, staticScore: staticV2.score, psiScore: psi })

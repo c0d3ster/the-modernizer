@@ -4,7 +4,7 @@ import { LEAD_SITE_CONTENT_LIMITS, fitSiteContent, leadSiteContentSchema } from 
 import type { BrandColors, LeadSiteContent, NavItem, SiteFooterInfo, SocialLink } from '@modernizer/schema'
 
 import { stripChrome } from './chrome-stripper.js'
-import { extractCandidateColors } from './color-extractor.js'
+import { WP_DEFAULT_PALETTE, extractCandidateColors } from './color-extractor.js'
 import { heroCandidates } from './hero-choice.js'
 import { imageInventory, originalImageUrl } from './image-inventory.js'
 import { extractMetadata } from './metadata-extractor.js'
@@ -52,7 +52,7 @@ const SOCIAL_DOMAINS: Record<string, string> = {
   'nextdoor.com': 'nextdoor',
 }
 // Share buttons and embeds link to the network, not to the business's profile
-const SHARE_LINK = /sharer|\/share\b|share\?|intent\/|\/plugins\/|\/dialog\//i
+const SHARE_LINK = /sharer|\/share(?:article|-offsite)?\b|share\?|shareArticle|intent\/|\/plugins\/|\/dialog\/|\/pin\/create/i
 
 const GENERIC_FONTS = new Set([
   'serif',
@@ -86,7 +86,8 @@ const ICON_FONT = /awesome|icon|dashicons|eicons|glyph|elementskit|ionicons|mate
 
 const PHONE = /\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b/
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/
-const US_ADDRESS = /\d{1,6}\s+[\w .'#-]+,\s*[\w .'-]+,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?/
+// Street: a number then at most six words, so earlier footer text isn't swept in
+const US_ADDRESS = /\b\d{1,6}(?:\s+[\w.'#-]+){1,6},\s*[\w .'-]+,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?/
 
 const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
@@ -112,8 +113,9 @@ const sameSite = (url: string, pageUrl: string): boolean => hostOf(url) === host
 
 const samePage = (a: string, b: string): boolean => {
   const strip = (url: string): string => {
-    const { hostname, pathname } = new URL(url)
-    return `${hostname.replace(/^www\./, '')}${pathname.replace(/\/+$/, '')}`
+    // The query counts: WordPress plain permalinks (/?page_id=12) are different pages
+    const { hostname, pathname, search } = new URL(url)
+    return `${hostname.replace(/^www\./, '')}${pathname.replace(/\/+$/, '')}${search}`
   }
   return strip(a) === strip(b)
 }
@@ -195,12 +197,24 @@ const faviconOf = ($: CheerioAPI, pageUrl: string): string | undefined =>
 /** Top-level links of the main navigation, in order. */
 export const navItems = ({ url: pageUrl, rawHtml }: SitePage): NavItem[] => {
   const $ = cheerio.load(rawHtml)
+  // The main menu is the nav with the most same-site links, not just the first one (top bars,
+  // skip links and breadcrumbs often come first)
+  const siteLinks = (nav: ReturnType<typeof $>): number =>
+    nav.find('a[href]').filter((_, a) => {
+      const url = resolveUrl($(a).attr('href'), pageUrl)
+      return url !== null && sameSite(url, pageUrl)
+    }).length
   const root = $(NAV_SCOPE)
     .toArray()
     .map((node) => $(node))
-    .find((nav) => nav.find('a[href]').length >= 2)
+    .filter((nav) => nav.find('a[href]').length >= 2)
+    .reduce<ReturnType<typeof $> | undefined>((best, nav) => (!best || siteLinks(nav) > siteLinks(best) ? nav : best), undefined)
   if (!root) return []
-  const list = root.find('ul').first()
+  const list = root
+    .find('ul')
+    .toArray()
+    .map((ul) => $(ul))
+    .reduce<ReturnType<typeof $> | undefined>((best, ul) => (!best || ul.children('li').length > best.children('li').length ? ul : best), undefined) ?? root.find('ul').first()
   const anchors = list.length
     ? list
         .children('li')
@@ -262,7 +276,9 @@ export const contactInfo = (html: string): SiteFooterInfo => {
   const scope = footer.length ? footer : $('body')
   const text = collapse(scope.text())
   const telHref = scope.find('a[href^="tel:"]').first()
-  const phone = clip(telHref.text(), 40) ?? clip(telHref.attr('href')?.replace(/^tel:/, ''), 40) ?? PHONE.exec(text)?.[0]
+  // Click-to-call text is often "Call Now": use it only when it reads as a number
+  const telText = clip(telHref.text(), 40)
+  const phone = (telText && PHONE.test(telText) ? telText : undefined) ?? clip(telHref.attr('href')?.replace(/^tel:/, ''), 40) ?? PHONE.exec(text)?.[0]
   const mailto = scope.find('a[href^="mailto:"]').first().attr('href')?.replace(/^mailto:/, '').split('?')[0]
   const email = clip(mailto, 120) ?? EMAIL.exec(text)?.[0]
   const address = clip(scope.find('address, [itemprop="address"]').first().text(), 200) ?? US_ADDRESS.exec(text)?.[0]
@@ -318,7 +334,7 @@ export const siteFonts = (pages: readonly SitePage[]): string[] => {
         if (family) google.push(family)
       }
     }
-    for (const match of css.matchAll(/font-family\s*:\s*([^;}"]+)/gi)) {
+    for (const match of css.matchAll(/font-family\s*:\s*([^;}]+)/gi)) {
       const family = match[1] ? firstFamily(match[1]) : undefined
       if (family) declared.set(family, (declared.get(family) ?? 0) + 1)
     }
@@ -341,7 +357,10 @@ const brandColorsOf = (pages: readonly SitePage[]): BrandColors | undefined => {
     const $ = cheerio.load(rawHtml)
     return $('style').toArray().map((node) => $(node).text())
   })
-  const [primary, secondary] = extractCandidateColors([...pages], inlineCss).filter(({ confidence }) => confidence !== 'low')
+  // Gutenberg's default palette is on every WordPress site, so it says nothing about the brand
+  const [primary, secondary] = extractCandidateColors([...pages], inlineCss).filter(
+    ({ confidence, hex }) => confidence !== 'low' && !WP_DEFAULT_PALETTE.has(hex.toLowerCase())
+  )
   if (!primary) return undefined
   return { primary: primary.hex, ...(secondary && { secondary: secondary.hex }) }
 }
