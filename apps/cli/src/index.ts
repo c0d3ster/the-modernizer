@@ -31,6 +31,8 @@ program
   .option('--from-schema <file>', 'skip crawl/extract and load from a saved schema JSON')
   .option('--primary-color <hex>', 'override auto-detected brand color (e.g. #2563eb)')
   .option('--vertical <type>', `business type for the design profile: ${VERTICAL_IDS.join(', ')}, or a discovery business type like "plumber" (detected when omitted)`)
+  .option('--ordering-vendor <name>', 'online ordering vendor from discovery (e.g. Menufy); its rendered menu page becomes a menu block')
+  .option('--order-url <url>', 'where the menu\'s order button goes (one that keeps working after DNS moves)')
   .option('--lovable', 'generate via Lovable browser (default when no generator flag is set)', false)
   .option('--claude', 'generate via Claude API (requires ANTHROPIC_API_KEY in .env)', false)
   .option('--local', 'generate a local Next.js project using the deterministic template generator', false)
@@ -55,6 +57,8 @@ program.action(async (url: string | undefined, opts: {
   fromSchema?: string
   primaryColor?: string
   vertical?: string
+  orderingVendor?: string
+  orderUrl?: string
   lovable: boolean
   claude: boolean
   local: boolean
@@ -125,7 +129,11 @@ program.action(async (url: string | undefined, opts: {
     log(`Extracting content...`)
     const renderedColors = await sampleRenderedColors(pages[0]?.finalUrl ?? url)
     debug(`  Rendered colors: ${renderedColors.map((c) => c.hex).join(', ') || 'none'}`)
-    let schema = await extract(pages, { renderedColors })
+    let schema = await extract(pages, {
+      renderedColors,
+      ...(opts.orderingVendor && { orderingVendor: opts.orderingVendor }),
+      ...(opts.orderUrl && { orderUrl: opts.orderUrl }),
+    })
     const stats = getUsageStats()
     log(`  Extracted ${schema.pages.length} pages — ${stats.calls} LLM calls, ${stats.inputTokens + stats.outputTokens} tokens, ~$${stats.estimatedCostUsd.toFixed(4)}`)
 
