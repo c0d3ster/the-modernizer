@@ -121,6 +121,30 @@ export interface EmbedBlock {
   embedHtml: string
 }
 
+/**
+ * A restaurant menu. The shape doesn't say where the data came from (an ordering vendor's page today,
+ * a POS inventory API later), so any source can fill it.
+ */
+export interface MenuBlock {
+  type: 'menu'
+  heading?: string
+  /** Where the order button goes; no button without it */
+  orderUrl?: string
+  categories: Array<{
+    name: string
+    description?: string
+    items: Array<{
+      name: string
+      description?: string
+      /** Display price as the source shows it, e.g. "$5.04" or "$5.04+" when options change it */
+      price: string
+      imageUrl?: string
+      /** Short note on options, e.g. "Choice of milk and syrup" */
+      modifiersNote?: string
+    }>
+  }>
+}
+
 export interface GenericSectionBlock {
   type: 'generic_section'
   heading?: string
@@ -141,4 +165,5 @@ export type ContentBlock =
   | PricingTableBlock
   | LogoCloudBlock
   | EmbedBlock
+  | MenuBlock
   | GenericSectionBlock

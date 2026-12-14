@@ -12,6 +12,7 @@ export type {
   PricingTableBlock,
   LogoCloudBlock,
   EmbedBlock,
+  MenuBlock,
   GenericSectionBlock,
   ContentBlock,
 } from './blocks.js'
@@ -45,6 +46,7 @@ export {
   pricingTableBlockSchema,
   logoCloudBlockSchema,
   embedBlockSchema,
+  menuBlockSchema,
   genericSectionBlockSchema,
   contentBlockSchema,
   pageArchetypeSchema,
