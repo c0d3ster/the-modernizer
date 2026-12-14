@@ -1,4 +1,4 @@
-import { siteSchemaSchema } from '@modernizer/schema'
+import { PageArchetype, siteSchemaSchema } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -7,6 +7,8 @@ import { stripChrome } from './chrome-stripper.js'
 import { extractMetadata } from './metadata-extractor.js'
 import { splitBlocks } from './block-splitter.js'
 import { classifyBlocks } from './block-classifier.js'
+import type { ClassificationResult } from './block-classifier.js'
+import { extractMenu } from './menu-extractor.js'
 import { extractSiteData } from './site-extractor.js'
 import { extractCandidateColors } from './color-extractor.js'
 import type { ColorCandidate } from './color-extractor.js'
@@ -20,6 +22,26 @@ export interface ExtractOptions {
   outputPath?: string
   // Brand colors sampled from the rendered home page (buttons, header, links), strongest first
   renderedColors?: readonly { hex: string; weight: number }[]
+  // Ordering vendor from discovery (e.g. 'Menufy'); a page it renders a menu on becomes a menu page
+  orderingVendor?: string
+  // Order button target for that menu (the vendor's page often sits on the client's own domain)
+  orderUrl?: string
+}
+
+const classifyPage = async (title: string, html: string, index: number, total: number): Promise<ClassificationResult> => {
+  const rawBlocks = splitBlocks(html)
+  console.log(`  page ${index + 1}/${total}: ${title} (${rawBlocks.length} blocks)`)
+  const result = await classifyBlocks(title, rawBlocks)
+  console.log(`    → ${result.archetype}, ${result.blocks.length} classified blocks`)
+  return result
+}
+
+// A vendor-rendered menu page, read deterministically instead of classified
+const menuPage = (rawHtml: string, options: ExtractOptions): ClassificationResult | null => {
+  if (!options.orderingVendor) return null
+  const menu = extractMenu(rawHtml, { vendor: options.orderingVendor, ...(options.orderUrl && { orderUrl: options.orderUrl }) })
+  if (!menu) return null
+  return { archetype: PageArchetype.Generic, blocks: [{ type: 'hero', heading: 'Menu', compact: true }, menu] }
 }
 
 export const extract = async (
@@ -60,14 +82,13 @@ export const extract = async (
   for (const [i, result] of uniqueResults.entries()) {
     const html = contentHtml[result.url] ?? result.rawHtml
     const metadata = extractMetadata(result.rawHtml, result.url)
-    const rawBlocks = splitBlocks(html)
-    console.log(`  page ${i + 1}/${uniqueResults.length}: ${metadata.title} (${rawBlocks.length} blocks)`)
-    const { archetype, blocks } = await classifyBlocks(metadata.title, rawBlocks)
-    console.log(`    → ${archetype}, ${blocks.length} classified blocks`)
+    const menu = menuPage(result.rawHtml, options)
+    if (menu) console.log(`  page ${i + 1}/${uniqueResults.length}: ${metadata.title} (${options.orderingVendor} menu)`)
+    const { archetype, blocks } = menu ?? (await classifyPage(metadata.title, html, i, uniqueResults.length))
 
     pages.push({
       url: result.finalUrl,
-      title: metadata.title,
+      title: menu ? 'Menu' : metadata.title,
       archetype,
       ...(metadata.metaDescription && { metaDescription: metadata.metaDescription }),
       ...(metadata.ogImage && { ogImage: metadata.ogImage }),
