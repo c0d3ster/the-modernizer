@@ -13,6 +13,7 @@
     "@modernizer/design-guide": "workspace:*",
     "@modernizer/crawler": "workspace:*",
     "@modernizer/discovery": "workspace:*",
+    "@modernizer/extractor": "workspace:*",
     "@modernizer/schema": "workspace:*",
     "commander": "^14.0.3",
     "zod": "^3.24.2"

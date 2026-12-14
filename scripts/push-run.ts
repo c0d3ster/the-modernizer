@@ -23,6 +23,7 @@ import type {
   DiscoveryRunExport,
   Lead,
   LeadKind,
+  LeadSiteContent,
   RunCoverageExport,
   SearchArea,
 } from '@modernizer/schema'
@@ -33,9 +34,11 @@ import {
   GREENFIELD_LEADS_FILE,
   INSPECTIONS_FILE,
   RUN_SUMMARY_FILE,
+  SITE_CONTENT_FILE,
   SITE_STATUSES,
   UNREACHABLE_FILE,
   runSummaryFileSchema,
+  siteContentFileSchema,
 } from './discover-candidates.js'
 
 export const DRY_RUN_FILE = 'leads.json'
@@ -162,16 +165,19 @@ const splitList = (cell: string): string[] =>
     .map((item) => item.trim())
     .filter(Boolean)
 
-const scoredLead = (
-  row: CandidateScore,
-  rowNumber: number,
+interface RunDetails {
   inspections: Record<string, DetectedProjectFeature[]>
-): Lead => {
+  // Missing for runs scored before site content was captured
+  siteContent: Record<string, LeadSiteContent | null>
+}
+
+const scoredLead = (row: CandidateScore, rowNumber: number, { inspections, siteContent: contentByPlace }: RunDetails): Lead => {
   if (!row.place_id) {
     throw new Error(
       `${CANDIDATES_FILE} row ${rowNumber} has no place_id; files written before the column existed need a re-score`
     )
   }
+  const siteContent = contentByPlace[row.place_id] ?? null
   return {
     placeId: row.place_id,
     name: row.business_name,
@@ -199,6 +205,8 @@ const scoredLead = (
     platform: splitList(row.platform),
     detectedFeatures: inspections[row.place_id] ?? [],
     screenshotUrl: null,
+    hasLogo: siteContent ? Boolean(siteContent.logoUrl) : null,
+    siteContent,
   }
 }
 
@@ -221,6 +229,8 @@ const placeLead = (row: PlaceRow, kind: Exclude<LeadKind, 'scored'>, url: string
   platform: [],
   detectedFeatures: [],
   screenshotUrl: null,
+  hasLogo: null,
+  siteContent: null,
 })
 
 interface DiscoveredRun {
@@ -280,9 +290,12 @@ export const buildRunExport = async (dir: string): Promise<DiscoveryRunExport> =
   const inspectionsPath = path.join(dir, INSPECTIONS_FILE)
   const inspectionsText = await readOptional(inspectionsPath)
   const inspections = inspectionsText === null ? {} : inspectionsFileSchema.parse(parseJson(inspectionsText, inspectionsPath))
+  const siteContentPath = path.join(dir, SITE_CONTENT_FILE)
+  const siteContentText = await readOptional(siteContentPath)
+  const siteContent = siteContentText === null ? {} : siteContentFileSchema.parse(parseJson(siteContentText, siteContentPath))
 
   const scored = parseCandidatesCsv(await readRequired(path.join(dir, CANDIDATES_FILE))).map((row, index) =>
-    scoredLead(row, index + 2, inspections)
+    scoredLead(row, index + 2, { inspections, siteContent })
   )
   const greenfield = (await readCsvRows(path.join(dir, GREENFIELD_LEADS_FILE), placeRowSchema)) ?? []
   const unreachable = (await readCsvRows(path.join(dir, UNREACHABLE_FILE), unreachableRowSchema)) ?? []

@@ -142,6 +142,7 @@ This runs Google Places search (needs `GOOGLE_PLACES_API_KEY`), filters out chai
 
 - `candidates.csv`: scored businesses, lowest score first, with a `pitch` column and the detected `platform` and `detected_features`
 - `inspections.json`: the full features already on each scored site, keyed by `place_id`
+- `site-content.json`: each scored site's content (name, about text, logo, hero and image URLs, colors, fonts, nav, footer contact, socials, hours), keyed by `place_id`; `null` when the capture failed. Built from the homepage plus its about and contact pages, no LLM calls
 - `greenfield-leads.csv`: businesses with no website at all (a new build rather than a modernization)
 - `unreachable.csv`: businesses Google lists a website for that couldn't be scored, with a `site_status`: `dead` (doesn't load: DNS, refused or broken connection, TLS, 4xx/5xx) or `parked` (a parked-domain lander), both leads that need a new site, `social` (the listed website is a Facebook page or Instagram profile, so there's no site of its own; not fetched), or `blocked` (a bot check or rate limit; the site may be fine). A thin or script-built page still counts as a site and gets scored.
 - `continuing-candidates.json`: the scoring input, so `--from-candidates <file>` can re-score without repeating the Places search

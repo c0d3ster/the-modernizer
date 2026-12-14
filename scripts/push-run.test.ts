@@ -206,6 +206,34 @@ describe('buildRunExport', () => {
     expect(payload.leads[3]).toMatchObject({ url: 'https://pitarestaurantva.com/', notes: 'parked: parked domain lander' })
   })
 
+  it('sends each scored lead its site content and hasLogo, and null for leads with no site', async () => {
+    const content = {
+      capturedAt: '2026-11-21T14:30:00.000Z',
+      siteName: 'Good Plumbing Co',
+      logoUrl: 'https://goodplumbing.example.com/logo.png',
+      heroCandidates: ['https://goodplumbing.example.com/van.jpg'],
+      images: [],
+      fonts: [],
+      nav: [],
+      socials: [{ platform: 'facebook', url: 'https://www.facebook.com/goodplumbing' }],
+    }
+    const { logoUrl: _logo, ...noLogo } = content
+    const dir = await runDir(RUN_SUMMARY, [SCORED_ROW, { ...SCORED_ROW, place_id: 'no-logo' }, { ...SCORED_ROW, place_id: 'not-captured' }])
+    await writeFile(path.join(dir, 'site-content.json'), JSON.stringify({ 'scored-1': content, 'no-logo': noLogo, 'not-captured': null }))
+
+    const leads = (await buildRunExport(dir)).leads
+    const byPlace = (placeId: string): (typeof leads)[number] | undefined => leads.find((lead) => lead.placeId === placeId)
+    expect(byPlace('scored-1')).toMatchObject({ hasLogo: true, siteContent: content })
+    expect(byPlace('no-logo')).toMatchObject({ hasLogo: false, siteContent: noLogo })
+    expect(byPlace('not-captured')).toMatchObject({ hasLogo: null, siteContent: null })
+    expect(byPlace('greenfield-1')).toMatchObject({ hasLogo: null, siteContent: null })
+  })
+
+  it('sends null site content for a run scored before it was captured', async () => {
+    const [lead] = (await buildRunExport(await runDir())).leads
+    expect(lead).toMatchObject({ hasLogo: null, siteContent: null })
+  })
+
   it('counts scored leads from the pitch threshold up to the maybe threshold as maybes', async () => {
     const row = (placeId: string, score: string): CandidateCells => ({ ...SCORED_ROW, place_id: placeId, score, pitch: 'false' })
     const dir = await runDir(RUN_SUMMARY, [SCORED_ROW, row('at-pitch', '81'), row('mid', '85.9'), row('at-maybe', '86')])
