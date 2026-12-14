@@ -1,7 +1,7 @@
 import { leadSiteContentSchema } from '@modernizer/schema'
 import { describe, expect, it, vi } from 'vitest'
 
-import { buildSiteContent, captureSiteContent, findSubpageUrls } from './site-content.js'
+import { buildSiteContent, captureSiteContent, contactInfo, findSubpageUrls, navItems, siteFonts, socialLinks } from './site-content.js'
 import type { SitePage } from './site-content.js'
 
 const HOME_URL = 'https://goodplumbing.example.com/'
@@ -178,5 +178,54 @@ describe('captureSiteContent', () => {
       throw new Error('ECONNRESET')
     }, NOW)
     expect(content.about).toMatch(/^We fix leaks/)
+  })
+})
+
+describe('real-world markup', () => {
+  it('finds about and contact pages behind WordPress plain permalinks', () => {
+    const home = page(HOME_URL, '<nav><a href="/?page_id=2">About</a><a href="/?page_id=7">Contact</a></nav>')
+    expect(findSubpageUrls(home)).toEqual({ about: `${HOME_URL}?page_id=2`, contact: `${HOME_URL}?page_id=7` })
+  })
+
+  it('takes the nav with the most same-site links, and its longest list', () => {
+    const home = page(
+      HOME_URL,
+      `<nav class="top-bar"><a href="tel:+17575550101">Call</a><a href="https://facebook.com/goodplumbing">FB</a></nav>
+      <nav><ul><li><a href="/x">X</a></li></ul><ul><li><a href="/">Home</a></li><li><a href="/services">Services</a></li><li><a href="/about">About</a></li></ul></nav>`
+    )
+    expect(navItems(home).map(({ label }) => label)).toEqual(['Home', 'Services', 'About'])
+  })
+
+  it('reads the number from a click-to-call link labeled "Call Now"', () => {
+    expect(contactInfo('<footer><a href="tel:+17575550101">Call Now</a></footer>').phone).toBe('+17575550101')
+    expect(contactInfo('<footer><a href="tel:+17575550101">(757) 555-0101</a></footer>').phone).toBe('(757) 555-0101')
+  })
+
+  it('keeps earlier footer text out of the address', () => {
+    expect(contactInfo('<footer>Open 7 days a week. Visit us at 1 Good St, Virginia Beach, VA 23451</footer>').address).toBe(
+      '1 Good St, Virginia Beach, VA 23451'
+    )
+  })
+
+  it('reads double-quoted font families', () => {
+    expect(siteFonts([page(HOME_URL, '<style>body { font-family: "Roboto", Sans-serif; }</style>')])).toEqual(['Roboto'])
+  })
+
+  it('skips LinkedIn and Pinterest share buttons in favor of the real profile', () => {
+    const home = page(
+      HOME_URL,
+      `<a href="https://www.linkedin.com/shareArticle?mini=true&url=x">Share</a>
+      <a href="https://www.pinterest.com/pin/create/button/?url=x">Pin</a>
+      <a href="https://www.linkedin.com/company/good-plumbing">LinkedIn</a>`
+    )
+    expect(socialLinks([home])).toEqual([{ platform: 'linkedin', url: 'https://www.linkedin.com/company/good-plumbing' }])
+  })
+
+  it('does not report the WordPress default palette as brand colors', () => {
+    const presets = ['black: #000000', 'vivid-red: #cf2e2e', 'luminous-vivid-orange: #ff6900', 'vivid-cyan-blue: #0693e3']
+      .map((p) => `--wp--preset--color--${p.replace(': ', ':')};`)
+      .join(' ')
+    const home = page(HOME_URL, `<style>body { ${presets} }</style><p>Hello</p>`)
+    expect(buildSiteContent({ home }, NOW).brandColors).toBeUndefined()
   })
 })

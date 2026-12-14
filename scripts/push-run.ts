@@ -40,6 +40,7 @@ import {
   SITE_STATUSES,
   UNREACHABLE_FILE,
   candidateSlug,
+  screenshotSlug,
   runSummaryFileSchema,
   siteContentFileSchema,
 } from './discover-candidates.js'
@@ -48,6 +49,8 @@ export const DRY_RUN_FILE = 'leads.json'
 export const RUNS_ENDPOINT = '/api/discovery/runs'
 export const PUSH_TIMEOUT_MS = 60_000
 export const SHOTS_DIR = 'shots'
+// Under Vercel's 4.5MB request body limit for c0d3ster's ingest route, with headroom
+export const MAX_RUN_BODY_BYTES = 4_000_000
 // c0d3ster's cap on one screenshot
 export const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 
@@ -380,10 +383,18 @@ export const pushRun = async ({
   }
 
   const url = `${baseUrl.replace(/\/+$/, '')}${RUNS_ENDPOINT}`
+  const body = JSON.stringify(payload)
+  const bodyBytes = Buffer.byteLength(body)
+  if (bodyBytes > MAX_RUN_BODY_BYTES) {
+    throw new Error(
+      `The run is ${(bodyBytes / 1_000_000).toFixed(1)}MB, over the ${MAX_RUN_BODY_BYTES / 1_000_000}MB c0d3ster accepts in one push. ` +
+        'Split the area into smaller runs (--zips batches) until c0d3ster takes site content in parts'
+    )
+  }
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(payload),
+    body,
     // A host that accepts the connection but never answers would otherwise hang the push
     signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
   }).catch((err: unknown) => {
@@ -404,9 +415,10 @@ export const pushRun = async ({
 // Screenshots
 // ---------------------------------------------------------------------------
 
-// The desktop top-of-page shot the visual score saved for a lead
-export const screenshotPath = (dir: string, name: string): string =>
-  path.join(dir, SHOTS_DIR, `${candidateSlug(name)}-desktop-top.jpg`)
+// The desktop top-of-page shots the visual score may have saved for a lead: keyed by place_id,
+// then the name-only file runs scored before that wrote
+export const screenshotPaths = (dir: string, name: string, placeId: string): string[] =>
+  [screenshotSlug(name, placeId), candidateSlug(name)].map((slug) => path.join(dir, SHOTS_DIR, `${slug}-desktop-top.jpg`))
 
 interface UploadScreenshotsOptions {
   dir: string
@@ -432,14 +444,20 @@ const uploadScreenshots = async ({ dir, payload, runUrl, token, fetchImpl }: Upl
   const problems: string[] = []
   for (const lead of payload.leads) {
     if (lead.kind !== 'scored') continue
-    const file = screenshotPath(dir, lead.name)
-    let bytes: Buffer
-    try {
-      bytes = await readFile(file)
-    } catch (err) {
-      if (isNotFound(err)) continue
-      throw err
+    let file: string | undefined
+    let bytes: Buffer | undefined
+    for (const candidate of screenshotPaths(dir, lead.name, lead.placeId)) {
+      const found = await readFile(candidate).catch((err: unknown) => {
+        if (isNotFound(err)) return undefined
+        throw err
+      })
+      if (found) {
+        file = candidate
+        bytes = found
+        break
+      }
     }
+    if (!file || !bytes) continue
     if (bytes.length > MAX_SCREENSHOT_BYTES) {
       problems.push(`${lead.name}: ${path.basename(file)} is over 2MB, not sent`)
       continue

@@ -12,7 +12,7 @@ const BRAND_CSS_VAR_RE =
 
 // The standard Gutenberg default palette — present on every WordPress site,
 // so these hex values alone are meaningless as brand signals.
-const WP_DEFAULT_PALETTE = new Set([
+export const WP_DEFAULT_PALETTE: ReadonlySet<string> = new Set([
   '#000000', '#abb8c3', '#ffffff', '#f78da7',
   '#cf2e2e', '#ff6900', '#fcb900', '#7bdcb5',
   '#00d084', '#8ed1fc', '#0693e3', '#9b51e0',

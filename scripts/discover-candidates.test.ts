@@ -45,6 +45,7 @@ import {
   type RawPlaceResultWithVertical,
   type ScoredCandidate,
   type ScoringResult,
+  contentPageFetcher,
 } from './discover-candidates.js'
 
 // Fabricated (not recorded from a live call — no GOOGLE_PLACES_API_KEY is available in
@@ -715,7 +716,7 @@ describe('scoreCandidate', () => {
       now,
     })
 
-    expect(scoreVisual).toHaveBeenCalledWith('https://goodplumbing.example.com', 'good-plumbing-co')
+    expect(scoreVisual).toHaveBeenCalledWith('https://goodplumbing.example.com', 'good-plumbing-co-p1')
     expect(scored.psiAvailable).toBe(true)
     expect(scored.score).toBeCloseTo(0.5 * 50 + 0.1 * (100 + 70 + 60 + 80 + 90))
     expect(scored.pitch).toBe(true)
@@ -1346,5 +1347,20 @@ describe('RunWriter and --resume', () => {
     expect(row?.[0]).toBe('Old Co')
     expect(row?.[CANDIDATES_CSV_HEADER.indexOf('score')]).toBe('55')
     expect(row?.[CANDIDATES_CSV_HEADER.indexOf('place_id')]).toBe('old-1')
+  })
+})
+
+describe('contentPageFetcher', () => {
+  const loaded =
+    (finalUrl: string) =>
+    async (): Promise<DiscoveryFetchResult> =>
+      fetchResult(finalUrl, `<html><head><title>About</title></head><body><p>${'Real content about the business. '.repeat(40)}</p></body></html>`)
+  it('rejects a linked page that redirected to the homepage or off the site', async () => {
+    const home = 'https://goodplumbing.example.com/'
+    expect(await contentPageFetcher(loaded('https://goodplumbing.example.com/'), home)('https://goodplumbing.example.com/about')).toBeNull()
+    expect(await contentPageFetcher(loaded('https://www.facebook.com/goodplumbing'), home)('https://goodplumbing.example.com/about')).toBeNull()
+    expect(await contentPageFetcher(loaded('https://www.goodplumbing.example.com/about/'), home)('https://goodplumbing.example.com/about')).toEqual(
+      expect.objectContaining({ url: 'https://www.goodplumbing.example.com/about/' })
+    )
   })
 })
