@@ -10,6 +10,7 @@ The modernizer finds and scores local businesses (discovery, composite score, co
 
 - **Ingest:** `pnpm push-run <dir>` builds a `DiscoveryRunExport` (zod, `@modernizer/schema`, version 1) from a run's output and POSTs it to `<C0D3STER_URL>/api/discovery/runs` with `Authorization: Bearer <DISCOVERY_INGEST_TOKEN>`. Leads are matched on Google's `place_id`.
 - **Known leads:** `POST <C0D3STER_URL>/api/discovery/known` with the same token and `{ placeIds: string[] }` (max 500 per call). The response lists only the ids c0d3ster already has, each with `lastScoredAt`, `score` and `status`.
+- **Screenshot:** after the run push, `POST <C0D3STER_URL>/api/discovery/runs/<runId>/assets` per scored lead, same token, multipart with `placeId` and `screenshot` (the inspection's desktop top-of-page JPEG, `shots/<slug>-desktop-top.jpg`; c0d3ster takes WebP, PNG or JPEG up to 2MB). c0d3ster stores it in R2 and links it on the lead; a re-upload replaces it. A failed upload is reported and doesn't fail the push.
 - **Skip rule:** a known lead is not re-scored when its `status` is anything but `new`, or it was scored within `--rescore-after` days (default 90). `--rescore` forces a full re-score. Skipped leads count as `skipped_known_count`.
 - **Offline fallback:** `--skip-seen <dir...>` applies the same skip against earlier runs' output folders.
 
@@ -80,7 +81,7 @@ interface Lead {
   notes: string            // e.g. "no_ssl, copyright 9 years behind"
   platform: string[]       // e.g. ["WordPress", "Elementor"]; empty for greenfield and unreachable
   detectedFeatures: DetectedProjectFeature[]   // from inspections.json; feeds c0d3ster's leads.detected_features
-  screenshotUrl: string | null   // optional, uploaded to R2 on push
+  screenshotUrl: string | null   // always null: the screenshot goes to the assets route (see Contract with c0d3ster), and c0d3ster links its own copy
   hasLogo: boolean | null        // null when not inspected
   siteContent: LeadSiteContent | null   // null for leads with no site; see "Site content"
 }

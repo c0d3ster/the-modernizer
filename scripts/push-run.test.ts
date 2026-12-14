@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { greenfieldLeadsToCsv, unreachableToCsv } from './discover-candidates.js'
 import type { UnreachableCandidate } from './discover-candidates.js'
-import { buildRunExport, buildRunId, pushRun } from './push-run.js'
+import { MAX_SCREENSHOT_BYTES, buildRunExport, buildRunId, pushRun, screenshotPath } from './push-run.js'
 
 type CandidateCells = Partial<Record<keyof CandidateScore, string>>
 
@@ -330,6 +330,47 @@ describe('pushRun', () => {
     const { failedQueries: _dropped, ...coverage } = RUN_SUMMARY.coverage
     const payload = await buildRunExport(await runDir({ ...RUN_SUMMARY, coverage }))
     expect(payload.coverage.failedQueries).toEqual([])
+  })
+
+  it('uploads each scored lead\'s desktop screenshot to the run\'s assets route', async () => {
+    const dir = await runDir()
+    await mkdir(path.join(dir, 'shots'))
+    await writeFile(screenshotPath(dir, 'Good Plumbing Co'), Buffer.from([0xff, 0xd8, 0xff, 0xe0]))
+    const fetchImpl = respond(200, '{"ok":true}')
+    const report = await pushRun({ dir, env: ENV, fetchImpl })
+
+    expect(screenshotPath(dir, 'Good Plumbing Co')).toBe(path.join(dir, 'shots', 'good-plumbing-co-desktop-top.jpg'))
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    const [url, init] = vi.mocked(fetchImpl).mock.calls[1] ?? []
+    expect(url).toBe('https://c0d3ster.example.com/api/discovery/runs/virginia-beach-va-2026-11-21-0930/assets')
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer secret')
+    const form = init?.body
+    if (!(form instanceof FormData)) throw new Error('expected a multipart body')
+    expect(form.get('placeId')).toBe('scored-1')
+    const file = form.get('screenshot')
+    if (!(file instanceof Blob)) throw new Error('expected a screenshot file')
+    expect(file.type).toBe('image/jpeg')
+    expect(file.size).toBe(4)
+    expect(report).toContain('Uploaded 1 screenshot(s)')
+  })
+
+  it('reports a failed or oversized screenshot without failing the push', async () => {
+    const dir = await runDir()
+    await mkdir(path.join(dir, 'shots'))
+    await writeFile(screenshotPath(dir, 'Good Plumbing Co'), Buffer.alloc(16))
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }))
+      .mockResolvedValueOnce(new Response('{"error":"Lead not found in this run"}', { status: 404 }))
+    const report = await pushRun({ dir, env: ENV, fetchImpl })
+    expect(report).toContain('Pushed virginia-beach-va-2026-11-21-0930')
+    expect(report).toContain('Uploaded 0 screenshot(s)')
+    expect(report).toContain('Good Plumbing Co: 404: {"error":"Lead not found in this run"}')
+
+    await writeFile(screenshotPath(dir, 'Good Plumbing Co'), Buffer.alloc(MAX_SCREENSHOT_BYTES + 1))
+    const sendRunOnly = respond(200)
+    expect(await pushRun({ dir, env: ENV, fetchImpl: sendRunOnly })).toContain('is over 2MB, not sent')
+    expect(sendRunOnly).toHaveBeenCalledTimes(1)
   })
 
   it('writes leads.json on a dry run without calling fetch', async () => {
