@@ -144,6 +144,27 @@ export const embedBlockSchema = z.object({
   embedHtml: z.string(),
 })
 
+export const menuBlockSchema = z.object({
+  type: z.literal('menu'),
+  heading: z.string().optional(),
+  orderUrl: z.string().optional(),
+  categories: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string().optional(),
+      items: z.array(
+        z.object({
+          name: z.string(),
+          description: z.string().optional(),
+          price: z.string(),
+          imageUrl: z.string().optional(),
+          modifiersNote: z.string().optional(),
+        })
+      ),
+    })
+  ),
+})
+
 export const genericSectionBlockSchema = z.object({
   type: z.literal('generic_section'),
   heading: z.string().optional(),
@@ -164,6 +185,7 @@ export const contentBlockSchema = z.discriminatedUnion('type', [
   pricingTableBlockSchema,
   logoCloudBlockSchema,
   embedBlockSchema,
+  menuBlockSchema,
   genericSectionBlockSchema,
 ])
 

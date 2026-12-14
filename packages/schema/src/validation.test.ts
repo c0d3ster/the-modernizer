@@ -10,6 +10,7 @@ import {
   heroBlockSchema,
   imageGalleryBlockSchema,
   logoCloudBlockSchema,
+  menuBlockSchema,
   navItemSchema,
   pageSchemaSchema,
   pricingTableBlockSchema,
@@ -266,6 +267,34 @@ describe('logoCloudBlockSchema', () => {
         logos: [{ name: 'Acme', imageUrl: '/acme.svg' }],
       })
     ).not.toThrow()
+  })
+})
+
+// --- MenuBlock ---
+
+describe('menuBlockSchema', () => {
+  it('accepts categories of items with optional image, modifiers note and order URL', () => {
+    expect(() =>
+      menuBlockSchema.parse({
+        type: 'menu',
+        orderUrl: 'https://order.example.com',
+        categories: [
+          {
+            name: 'Espresso',
+            items: [
+              { name: 'Latte', price: '$5.04+', imageUrl: '/latte.png', modifiersNote: 'Choice of milk' },
+              { name: 'Americano', description: 'Espresso and hot water', price: '$3.91' },
+            ],
+          },
+        ],
+      })
+    ).not.toThrow()
+  })
+
+  it('rejects an item without a price', () => {
+    expect(
+      menuBlockSchema.safeParse({ type: 'menu', categories: [{ name: 'Espresso', items: [{ name: 'Latte' }] }] }).success
+    ).toBe(false)
   })
 })
 
