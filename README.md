@@ -74,10 +74,17 @@ pnpm modernize --from-schema ./fixtures/schema.json --local --output .generated/
 Use `pnpm generate-compare` to run all generators against the same schema and compare outputs side by side. This is the recommended way to evaluate quality differences before pitching to a client.
 
 ```bash
-pnpm generate-compare [-- path/to/schema.json]
+pnpm generate-compare [path/to/schema.json] [name]
 ```
 
-Default schema: `packages/extractor/fixtures/edgehill-wayback-2026.json`
+Default schema: `packages/extractor/fixtures/edgehill-wayback-2026.json`. Local and Claude output go to `.generated/<name>-local` and `.generated/<name>-claude`, where `<name>` is the schema's `siteName` as a slug unless you pass one.
+
+For a client site, extract its schema once and compare from it, so every generator gets the same content:
+
+```bash
+pnpm modernize https://17handscoffee.com --schema-only --vertical cafe --output runs/17hands/schema
+pnpm generate-compare runs/17hands/schema/schema.json 17hands
+```
 
 ### Setting up the test fixture
 
@@ -96,7 +103,8 @@ pnpm generate-compare
 ```
 
 Outputs:
-- `.generated/edgehill-local`: local template output (`npm install && npm run dev`)
+- `.generated/<name>-local`: local template output (`npm install && npm run dev`)
+- `.generated/<name>-claude`: Claude API output
 - Lovable: opens in browser automatically
 
 ## Candidate Scoring
