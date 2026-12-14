@@ -1,4 +1,4 @@
-import { PageArchetype, siteSchemaSchema } from '@modernizer/schema'
+import { siteSchemaSchema } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -8,7 +8,7 @@ import { extractMetadata } from './metadata-extractor.js'
 import { splitBlocks } from './block-splitter.js'
 import { classifyBlocks } from './block-classifier.js'
 import type { ClassificationResult } from './block-classifier.js'
-import { extractMenu } from './menu-extractor.js'
+import { extractMenu, withMenu, withoutMenuMarkup } from './menu-extractor.js'
 import { extractSiteData } from './site-extractor.js'
 import { extractCandidateColors } from './color-extractor.js'
 import type { ColorCandidate } from './color-extractor.js'
@@ -36,13 +36,6 @@ const classifyPage = async (title: string, html: string, index: number, total: n
   return result
 }
 
-// A vendor-rendered menu page, read deterministically instead of classified
-const menuPage = (rawHtml: string, options: ExtractOptions): ClassificationResult | null => {
-  if (!options.orderingVendor) return null
-  const menu = extractMenu(rawHtml, { vendor: options.orderingVendor, ...(options.orderUrl && { orderUrl: options.orderUrl }) })
-  if (!menu) return null
-  return { archetype: PageArchetype.Generic, blocks: [{ type: 'hero', heading: 'Menu', compact: true }, menu] }
-}
 
 export const extract = async (
   crawlResults: CrawlResult[],
@@ -82,13 +75,18 @@ export const extract = async (
   for (const [i, result] of uniqueResults.entries()) {
     const html = contentHtml[result.url] ?? result.rawHtml
     const metadata = extractMetadata(result.rawHtml, result.url)
-    const menu = menuPage(result.rawHtml, options)
-    if (menu) console.log(`  page ${i + 1}/${uniqueResults.length}: ${metadata.title} (${options.orderingVendor} menu)`)
-    const { archetype, blocks } = menu ?? (await classifyPage(metadata.title, html, i, uniqueResults.length))
+    // A vendor-rendered menu is read deterministically; the rest of the page is still classified
+    const vendor = options.orderingVendor
+    const menu = vendor
+      ? extractMenu(result.rawHtml, { vendor, pageUrl: result.finalUrl || result.url, ...(options.orderUrl && { orderUrl: options.orderUrl }) })
+      : null
+    if (menu) console.log(`  page ${i + 1}/${uniqueResults.length}: ${metadata.title} has a ${vendor} menu`)
+    const classified = await classifyPage(metadata.title, menu && vendor ? withoutMenuMarkup(html, vendor) : html, i, uniqueResults.length)
+    const { archetype, blocks, menuOnly } = menu ? withMenu(classified, menu, i === 0) : { ...classified, menuOnly: false }
 
     pages.push({
       url: result.finalUrl,
-      title: menu ? 'Menu' : metadata.title,
+      title: menuOnly ? 'Menu' : metadata.title,
       archetype,
       ...(metadata.metaDescription && { metaDescription: metadata.metaDescription }),
       ...(metadata.ogImage && { ogImage: metadata.ogImage }),
