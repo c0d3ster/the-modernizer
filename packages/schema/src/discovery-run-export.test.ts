@@ -22,6 +22,8 @@ const lead: Lead = {
   platform: ['WordPress'],
   detectedFeatures: [{ feature: 'reviews', label: 'Reviews & Testimonials', detail: 'Elfsight widget' }],
   screenshotUrl: null,
+  hasLogo: null,
+  siteContent: null,
 }
 
 const runExport = (area: SearchArea): DiscoveryRunExport => ({
