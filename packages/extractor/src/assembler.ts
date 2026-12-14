@@ -114,7 +114,7 @@ export const extract = async (
   console.log(`  images: ${images.length} found, logo ${logoUrl ? 'found' : 'not found'}, hero ${heroImageUrl ?? 'none suitable'}`)
   // The home page's own hero goes first, without duplicate bands around it, and shows the chosen photo
   const home = pages[0]
-  if (home) home.blocks = tidyHomeBlocks(home.blocks, heroImageUrl)
+  if (home) home.blocks = tidyHomeBlocks(home.blocks, heroImageUrl, siteData.siteName)
 
   const siteSchema = {
     rootUrl,

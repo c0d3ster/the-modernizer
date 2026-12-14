@@ -12,8 +12,12 @@ export interface PageMetadata {
 export const extractMetadata = (html: string, fallbackUrl: string): PageMetadata => {
   const $ = cheerio.load(html)
 
+  // A heading hidden for screen readers labels a widget ("Photo Gallery Slideshow"), not the page
+  const visibleH1 = $('h1')
+    .filter((_, el) => !/\b(sr-only|visually-hidden|screen-reader-text)\b/i.test($(el).attr('class') ?? ''))
+    .first()
   const title =
-    $('h1').first().text().trim() ||
+    visibleH1.text().trim() ||
     $('title').first().text().trim() ||
     fallbackUrl
 

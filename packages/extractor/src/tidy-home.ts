@@ -38,8 +38,49 @@ const withoutSeoHeadings = (blocks: readonly ContentBlock[]): ContentBlock[] =>
     return { ...b, heading: b.heading.split(SEO_SEPARATOR)[0]?.trim() ?? b.heading }
   })
 
-export const tidyHomeBlocks = (input: readonly ContentBlock[], heroImageUrl?: string): ContentBlock[] => {
-  const blocks = withoutSeoHeadings(input)
+const textOf = (block: ContentBlock): string => {
+  if (block.type === 'generic_section') return block.rawHtml.replace(/<[^>]+>/g, ' ')
+  if (block.type === 'text_section') return `${block.heading ?? ''} ${block.body}`
+  return ''
+}
+
+/** A section near the top that is only a short tagline ("More than Just Coffee"), said once or twice. */
+const taglineOf = (block: ContentBlock): string | undefined => {
+  if (block.type === 'generic_section' && /<(img|video|iframe|form)\b/i.test(block.rawHtml)) return undefined
+  const text = textOf(block).replace(/\s+/g, ' ').trim()
+  if (!text) return undefined
+  const half = text.slice(0, Math.floor(text.length / 2)).trim()
+  const once = half && text === `${half} ${half}` ? half : text
+  return once.split(' ').length <= 8 ? once : undefined
+}
+
+/** The first sentence of the site's own description, for a built hero's subheading. */
+const firstSentence = (blocks: readonly ContentBlock[]): string | undefined => {
+  const body = blocks.find((b) => b.type === 'text_section' && b.body.length >= 60)
+  if (body?.type !== 'text_section') return undefined
+  const text = body.body.replace(/\s+/g, ' ').trim()
+  const sentence = /^.+?[.!?](?=\s|$)/.exec(text)?.[0] ?? text
+  return sentence.length <= 160 ? sentence : `${sentence.slice(0, 157).replace(/\s+\S*$/, '')}...`
+}
+
+/**
+ * The classifier doesn't always call a page's opening band a hero. A home page with none near the
+ * top gets one: a short tagline section there as the heading (moved, not repeated), else the
+ * site name, with the first sentence of the site's description under it.
+ */
+const withBuiltHero = (blocks: readonly ContentBlock[], siteName: string): ContentBlock[] => {
+  const taglineAt = blocks.slice(0, 3).findIndex((b) => taglineOf(b) !== undefined)
+  const tagline = taglineAt === -1 ? undefined : taglineOf(blocks[taglineAt]!)
+  const rest = taglineAt === -1 ? blocks : blocks.filter((_, i) => i !== taglineAt)
+  const subheading = firstSentence(rest)
+  const hero: HeroBlock = { type: 'hero', heading: tagline ?? siteName, ...(subheading && { subheading }) }
+  return [hero, ...rest]
+}
+
+export const tidyHomeBlocks = (input: readonly ContentBlock[], heroImageUrl?: string, siteName?: string): ContentBlock[] => {
+  const tidied = withoutSeoHeadings(input)
+  const hasHero = tidied.slice(0, 3).some((b) => b.type === 'hero')
+  const blocks = !hasHero && siteName ? withBuiltHero(tidied, siteName) : tidied
   const heroAt = blocks.findIndex((b) => b.type === 'hero')
   if (heroAt === -1 || heroAt > 2) return [...blocks]
   const firstHero = blocks[heroAt]
@@ -55,5 +96,10 @@ export const tidyHomeBlocks = (input: readonly ContentBlock[], heroImageUrl?: st
     rest = rest.slice(1)
   }
   if (heroImageUrl) hero = { ...hero, backgroundImageUrl: heroImageUrl }
+  // A hero with only a tagline says nothing about the business: add the description's first sentence
+  if (!hero.subheading) {
+    const subheading = firstSentence([...before, ...rest])
+    if (subheading) hero = { ...hero, subheading }
+  }
   return [hero, ...before, ...rest]
 }

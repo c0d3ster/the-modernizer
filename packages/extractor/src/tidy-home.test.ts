@@ -48,3 +48,39 @@ describe('tidyHomeBlocks SEO headings', () => {
     expect(text).toMatchObject({ heading: 'Areas - we serve' })
   })
 })
+
+describe('tidyHomeBlocks without a hero', () => {
+  const ABOUT: ContentBlock = {
+    type: 'text_section',
+    heading: '17 HANDS COFFEE',
+    body: 'Serving amazing lattes, coffee, tea, lemonade, and more! Award winning baked from scratch cakes and pies.',
+  }
+  const GALLERY: ContentBlock = { type: 'image_gallery', images: [{ url: 'https://x.test/1.jpg' }] }
+
+  it('builds one from a short tagline section, moving it out of the body', () => {
+    const tagline: ContentBlock = { type: 'generic_section', rawHtml: '<h1 class="sr-only">More than Just Coffee</h1><p>More than Just Coffee</p>' }
+    expect(tidyHomeBlocks([GALLERY, tagline, ABOUT], 'https://x.test/hero.jpg', '17 Hands Coffee')).toEqual([
+      {
+        type: 'hero',
+        heading: 'More than Just Coffee',
+        subheading: 'Serving amazing lattes, coffee, tea, lemonade, and more!',
+        backgroundImageUrl: 'https://x.test/hero.jpg',
+      },
+      GALLERY,
+      ABOUT,
+    ])
+  })
+
+  it('uses the site name when there is no tagline', () => {
+    const [hero] = tidyHomeBlocks([GALLERY, ABOUT], undefined, '17 Hands Coffee')
+    expect(hero).toEqual({ type: 'hero', heading: '17 Hands Coffee', subheading: 'Serving amazing lattes, coffee, tea, lemonade, and more!' })
+  })
+
+  it('gives an existing hero with no subheading the description\'s first sentence', () => {
+    const hero: ContentBlock = { type: 'hero', heading: 'Welcome' }
+    expect(tidyHomeBlocks([hero, ABOUT], undefined, '17 Hands Coffee')).toEqual([
+      { type: 'hero', heading: 'Welcome', subheading: 'Serving amazing lattes, coffee, tea, lemonade, and more!' },
+      ABOUT,
+    ])
+  })
+})
