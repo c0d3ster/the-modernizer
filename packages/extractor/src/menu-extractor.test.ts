@@ -132,6 +132,18 @@ describe('menu pages', () => {
     expect(items?.map((i) => i.imageUrl)).toEqual(['https://static.hungerrush.com/menufy/latte.png', 'https://17handscoffee.com/img/mocha.png'])
   })
 
+  it('removes Menufy\'s ordering app (cart, order type picker) with the menu', () => {
+    const html = withoutMenuMarkup(
+      '<main><h2>Visit us</h2><div id="menufy-cart">Cart $0.00</div><menufy-order-type-and-time>Pickup ASAP</menufy-order-type-and-time><new-menufy-location-info>Open now</new-menufy-location-info><a id="ordering-skip-link">Skip to menu content</a><cart-context><button>View Cart</button></cart-context><button id="expand-all-btn">Collapse Menu</button></main>',
+      'Menufy'
+    )
+    expect(html).toContain('Visit us')
+    expect(html).not.toContain('Cart')
+    expect(html).not.toContain('Pickup')
+    expect(html).not.toContain('Open now')
+    for (const control of ['Skip to menu content', 'View Cart', 'Collapse Menu']) expect(html).not.toContain(control)
+  })
+
   it('removes the menu markup before the rest of the page is classified', () => {
     const html = withoutMenuMarkup('<main><h2>Visit us</h2><new-menufy-category><b>Coffee</b></new-menufy-category></main>', 'Menufy')
     expect(html).toContain('Visit us')

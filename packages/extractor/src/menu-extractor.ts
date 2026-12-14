@@ -64,16 +64,22 @@ const MENU_EXTRACTORS: Readonly<Record<string, (rawHtml: string, pageUrl?: strin
 
 // Each vendor's menu markup, removed before the page's other content is classified so the menu
 // isn't classified a second time as generic sections
-const MENU_MARKUP: Readonly<Record<string, string>> = {
-  Menufy: 'new-menufy-category, new-menufy-item-card',
+// The vendor's whole ordering app goes, not just the cards: its cart, order-type picker,
+// announcement bar and location widget otherwise come through as raw-HTML sections. Menufy's
+// app is all custom elements, so they're matched by tag name prefix.
+const MENU_MARKUP: Readonly<Record<string, { tagPrefixes: readonly string[]; selector: string }>> = {
+  Menufy: { tagPrefixes: ['menufy-', 'new-menufy-'], selector: '[id^="menufy-"], [id^="ordering-"], cart-context, #expand-all-btn' },
 }
 
-/** The page's HTML without the vendor's menu markup (unchanged for a vendor with no extractor). */
+/** The page's HTML without the vendor's ordering app (unchanged for a vendor with no extractor). */
 export const withoutMenuMarkup = (html: string, vendor: string): string => {
-  const selector = MENU_MARKUP[vendor]
-  if (!selector) return html
+  const markup = MENU_MARKUP[vendor]
+  if (!markup) return html
   const $ = cheerio.load(html)
-  $(selector).remove()
+  $('*')
+    .filter((_, el) => 'tagName' in el && markup.tagPrefixes.some((prefix) => el.tagName.toLowerCase().startsWith(prefix)))
+    .remove()
+  $(markup.selector).remove()
   return $.html()
 }
 

@@ -1,5 +1,18 @@
+import * as cheerio from 'cheerio'
+
 import type { LlmTool } from '../llm-client.js'
 import type { RawBlock } from '../block-splitter.js'
+
+// Text hidden for screen readers labels widgets ("Photo Gallery Slideshow"); the classifier would
+// take it as a heading. The splitter still uses it to find section boundaries, so it's only
+// removed from what the model sees.
+const HIDDEN_TEXT = '.sr-only, .visually-hidden, .screen-reader-text'
+export const withoutHiddenText = (html: string): string => {
+  if (!/sr-only|visually-hidden|screen-reader-text/.test(html)) return html
+  const $ = cheerio.load(html, null, false)
+  $(HIDDEN_TEXT).remove()
+  return $.html()
+}
 
 /** Per-block HTML cap keeps prompts within model context. */
 const MAX_BLOCK_HTML_CHARS = 12_000
@@ -31,21 +44,26 @@ RULES:
 - Each input block's HTML may be truncated for length limits. Preserve all visible text exactly — do not summarize, rewrite, omit, or invent text.
 - Use generic_section as a fallback when no other type fits.
 - For body fields in text_section, preserve the full text content as a plain string (no HTML tags).
-- Each output block MUST include the "index" field from its corresponding input block.
+- Each output block MUST include the "index" field of the input block it came from.
 - Do NOT include a "rawHtml" field — the original HTML is already stored and will be injected automatically.
-- Return exactly ${blocks.length} blocks, one per input block. Do not drop, merge, or reorder.
+- Return at least one output block for every input block, in input order. Do not drop, merge across inputs, or reorder.
+- When one input block holds distinct kinds of content (for example a paragraph describing the business, then opening hours, then an address and phone), return one output block for each kind, all with that input's index, in the order they appear. Never drop prose to fit one type: a paragraph describing the business is a text_section even when it sits next to contact details.
+- A block of several images with little or no visible text (a slideshow, carousel or photo grid) is an image_gallery with every image, never a hero. A hero needs a visible headline on the page; never invent one.
+- Opening hours always get their own text_section (heading "Hours" or the site's own label, body with every day and time). contact_info has no hours field, so hours put there are lost.
+- Ignore headings that are hidden for screen readers only (classes like sr-only, visually-hidden, screen-reader-text): never use their text as a heading.
 
 Also classify the page archetype from this list:
 home | about | services | contact | blog | blog_post | team | pricing | faq | gallery | generic
 
 INPUT BLOCKS (${blocks.length} total):
-${JSON.stringify(blocks.map((b, i) => ({ index: i, html: b.html.slice(0, MAX_BLOCK_HTML_CHARS) })), null, 2)}
+${JSON.stringify(blocks.map((b, i) => ({ index: i, html: withoutHiddenText(b.html).slice(0, MAX_BLOCK_HTML_CHARS) })), null, 2)}
 
 EXAMPLES:
 Block with a large headline and a button → hero
 Block with "What Our Clients Say" heading and quotes → testimonial
 Block with a heading and paragraphs of prose → text_section
 Block with "Call us at 555-1234" or an address → contact_info
+Block with a business description, then hours, then an address → text_section (the description), text_section (the hours), contact_info (the address and phone), all with the same index
 `.trim()
 
 export const classifyBlocksTool: LlmTool = {
