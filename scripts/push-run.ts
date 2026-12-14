@@ -1,7 +1,9 @@
 #!/usr/bin/env tsx
 // Hands one discover-candidates run to c0d3ster, per docs/prd/lead-map.md "Contract with c0d3ster":
 // builds a DiscoveryRunExport from the run folder, validates it, and POSTs it to
-// <C0D3STER_URL>/api/discovery/runs. --dry-run writes it to <dir>/leads.json instead.
+// <C0D3STER_URL>/api/discovery/runs, then uploads each scored lead's homepage screenshot to
+// /api/discovery/runs/:id/assets, where c0d3ster stores it. --dry-run writes the payload to
+// <dir>/leads.json instead.
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -37,6 +39,7 @@ import {
   SITE_CONTENT_FILE,
   SITE_STATUSES,
   UNREACHABLE_FILE,
+  candidateSlug,
   runSummaryFileSchema,
   siteContentFileSchema,
 } from './discover-candidates.js'
@@ -44,6 +47,9 @@ import {
 export const DRY_RUN_FILE = 'leads.json'
 export const RUNS_ENDPOINT = '/api/discovery/runs'
 export const PUSH_TIMEOUT_MS = 60_000
+export const SHOTS_DIR = 'shots'
+// c0d3ster's cap on one screenshot
+export const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 
 const isNotFound = (err: unknown): boolean => err instanceof Error && 'code' in err && err.code === 'ENOENT'
 
@@ -390,7 +396,74 @@ export const pushRun = async ({
     const body = (await response.text().catch(() => '')).slice(0, 500)
     throw new Error(`POST ${url} failed with ${response.status}${body ? `: ${body}` : ''}`)
   }
-  return `Pushed ${summary} -> ${url} (${response.status})`
+  const shots = await uploadScreenshots({ dir, payload, runUrl: url, token, fetchImpl })
+  return [`Pushed ${summary} -> ${url} (${response.status})`, shots].filter(Boolean).join('\n')
+}
+
+// ---------------------------------------------------------------------------
+// Screenshots
+// ---------------------------------------------------------------------------
+
+// The desktop top-of-page shot the visual score saved for a lead
+export const screenshotPath = (dir: string, name: string): string =>
+  path.join(dir, SHOTS_DIR, `${candidateSlug(name)}-desktop-top.jpg`)
+
+interface UploadScreenshotsOptions {
+  dir: string
+  payload: DiscoveryRunExport
+  runUrl: string
+  token: string
+  fetchImpl: typeof fetch
+}
+
+const describeFailure = async (response: Response): Promise<string> => {
+  const body = (await response.text().catch(() => '')).slice(0, 200)
+  return `${response.status}${body ? `: ${body}` : ''}`
+}
+
+/**
+ * Uploads each scored lead's screenshot after the run is in c0d3ster. A lead with no screenshot
+ * (no visual score) is skipped. A failed upload is reported, not thrown: the run itself is already
+ * stored, and a re-push uploads again. Returns the report lines, or '' when there was nothing to send.
+ */
+const uploadScreenshots = async ({ dir, payload, runUrl, token, fetchImpl }: UploadScreenshotsOptions): Promise<string> => {
+  const assetsUrl = `${runUrl}/${encodeURIComponent(payload.runId)}/assets`
+  let uploaded = 0
+  const problems: string[] = []
+  for (const lead of payload.leads) {
+    if (lead.kind !== 'scored') continue
+    const file = screenshotPath(dir, lead.name)
+    let bytes: Buffer
+    try {
+      bytes = await readFile(file)
+    } catch (err) {
+      if (isNotFound(err)) continue
+      throw err
+    }
+    if (bytes.length > MAX_SCREENSHOT_BYTES) {
+      problems.push(`${lead.name}: ${path.basename(file)} is over 2MB, not sent`)
+      continue
+    }
+    const form = new FormData()
+    form.append('placeId', lead.placeId)
+    form.append('screenshot', new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }), path.basename(file))
+    try {
+      const response = await fetchImpl(assetsUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+        signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
+      })
+      if (response.ok) uploaded++
+      else problems.push(`${lead.name}: ${await describeFailure(response)}`)
+    } catch (err) {
+      problems.push(`${lead.name}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  if (!uploaded && !problems.length) return ''
+  const head = `Uploaded ${uploaded} screenshot(s) -> ${assetsUrl}`
+  if (!problems.length) return head
+  return [`${head}; ${problems.length} failed (re-push the run to retry):`, ...problems.map((p) => `  ${p}`)].join('\n')
 }
 
 interface CliOptions {
