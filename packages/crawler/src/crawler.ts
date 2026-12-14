@@ -2,7 +2,7 @@ import { playwrightFetch, playwrightRenderUntil, closeBrowser, resolvePlaywright
 import { staticFetch } from './static-fetcher.js'
 import { extractImages, extractLinks, extractTitle } from './link-extractor.js'
 import { fetchDisallowedPaths, isAllowed } from './robots.js'
-import { normalizeUrl } from './url-utils.js'
+import { normalizeUrl, unwrapWaybackUrl } from './url-utils.js'
 import type { CrawlOptions } from './types.js'
 import { VENDOR_MENU_PAGES } from './vendor-pages.js'
 import type { CrawlResult } from '@modernizer/schema'
@@ -106,9 +106,11 @@ export const crawl = async (
 
     // The vendor's menu page is drawn by script: render it and wait for the menu, replacing the
     // empty shell a static fetch got (or adding it when the crawl never reached it)
-    const vendorPages = options.orderingVendor ? VENDOR_MENU_PAGES[options.orderingVendor] : undefined
+    // Not for a Wayback seed: the archive can't run the vendor's live menu script
+    const vendorPages = options.orderingVendor && unwrapWaybackUrl(rootUrl) === rootUrl ? VENDOR_MENU_PAGES[options.orderingVendor] : undefined
     for (const path of vendorPages?.paths ?? []) {
       const url = normalizeUrl(new URL(path, rootUrl).toString())
+      if (!isAllowed(url, disallowedPaths)) continue
       const rendered = await playwrightRenderUntil(url, { headless: playwrightHeadless, readySelector: vendorPages!.readySelector })
       if (!rendered) {
         console.warn(`  ${options.orderingVendor} menu didn't render at ${url}; the site will have no menu`)
@@ -128,6 +130,8 @@ export const crawl = async (
       }
       const existing = results.findIndex((r) => r.url === url || normalizeUrl(r.finalUrl) === normalizeUrl(rendered.finalUrl))
       if (existing >= 0) results[existing] = { ...crawlResult, internalLinks: results[existing]!.internalLinks }
+      // At the page cap, the menu page takes the last crawled page's place
+      else if (results.length >= opts.maxPages) results[results.length - 1] = crawlResult
       else results.push(crawlResult)
     }
   } finally {

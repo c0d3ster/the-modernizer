@@ -32,7 +32,10 @@ const PAGES: Record<string, string> = {
 const ORDER_PAGE = `<html><head><title>Order</title></head><body><main id="menu">${'Loading the menu. '.repeat(20)}</main>
   <script>setTimeout(() => {
     document.getElementById('menu').innerHTML = '<new-menufy-category><div class="category-name">Coffee</div><new-menufy-item-card item-name="Latte" item-price="4.5"></new-menufy-item-card></new-menufy-category>'
-  }, 300)</script></body></html>`
+  }, 300)
+  setTimeout(() => {
+    document.getElementById('menu').insertAdjacentHTML('beforeend', '<new-menufy-category><div class="category-name">Tea</div><new-menufy-item-card item-name="Chai" item-price="4"></new-menufy-item-card></new-menufy-category>')
+  }, 1200)</script></body></html>`
 
 let server: Server
 let baseUrl: string
@@ -41,6 +44,11 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => {
     server = createServer((req, res) => {
       const path = req.url ?? '/'
+      if (path === '/robots.txt') {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end('User-agent: *\nDisallow: /order\n')
+        return
+      }
       const html = path === '/order' ? ORDER_PAGE : PAGES[path]
       if (html) {
         res.writeHead(200, { 'content-type': 'text/html' })
@@ -111,7 +119,30 @@ describe('crawl (integration)', () => {
     const order = results.find((r) => r.url.endsWith('/order'))
     expect(order?.fetchMethod).toBe('playwright')
     expect(order?.rawHtml).toContain('item-name="Latte"')
+    // The second category arrives after the first item: the snapshot waits for it
+    expect(order?.rawHtml).toContain('item-name="Chai"')
     expect(results.filter((r) => r.url.endsWith('/order'))).toHaveLength(1)
+  }, 60_000)
+
+  it('keeps the menu page within maxPages and respects robots.txt', async () => {
+    const capped = await crawl(baseUrl, { maxPages: 2, delayMs: 0, respectRobotsTxt: false, orderingVendor: 'Menufy', playwrightHeadless: true })
+    expect(capped).toHaveLength(2)
+    expect(capped.some((r) => r.url.endsWith('/order'))).toBe(true)
+    const blocked = await crawl(baseUrl, { maxPages: 10, delayMs: 0, orderingVendor: 'Menufy', playwrightHeadless: true })
+    expect(blocked.some((r) => r.url.endsWith('/order'))).toBe(false)
+  }, 60_000)
+
+  it('still returns the crawl when the browser for the menu page won\'t launch', async () => {
+    const previous = process.env.MODERNIZER_CHROMIUM_PATH
+    process.env.MODERNIZER_CHROMIUM_PATH = '/no/such/chromium'
+    try {
+      const results = await crawl(baseUrl, { maxPages: 10, delayMs: 0, respectRobotsTxt: false, orderingVendor: 'Menufy', playwrightHeadless: true })
+      expect(results.length).toBeGreaterThan(0)
+      expect(results.some((r) => r.url.endsWith('/order'))).toBe(false)
+    } finally {
+      if (previous === undefined) delete process.env.MODERNIZER_CHROMIUM_PATH
+      else process.env.MODERNIZER_CHROMIUM_PATH = previous
+    }
   }, 60_000)
 
   it('leaves the menu page out without an ordering vendor', async () => {

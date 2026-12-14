@@ -1,4 +1,4 @@
-import { type Browser, chromium } from 'playwright'
+import { type Browser, type Page, chromium } from 'playwright'
 
 import type { DiscoveryFetchResult } from './discovery-fetcher.js'
 
@@ -43,12 +43,19 @@ const getBrowser = async (headless: boolean): Promise<Browser> => {
   }
 
   // MODERNIZER_CHROMIUM_PATH points at a Chromium build when the one Playwright expects isn't installed
-  launching = chromium.launch({ headless, executablePath: process.env.MODERNIZER_CHROMIUM_PATH }).then((b) => {
-    browser = b
-    launchedHeadless = headless
-    launching = null
-    return b
-  })
+  launching = chromium.launch({ headless, executablePath: process.env.MODERNIZER_CHROMIUM_PATH }).then(
+    (b) => {
+      browser = b
+      launchedHeadless = headless
+      launching = null
+      return b
+    },
+    (err: unknown) => {
+      // Forget a failed launch so the next call tries again and closeBrowser doesn't rethrow it
+      launching = null
+      throw err
+    }
+  )
 
   return launching
 }
@@ -78,7 +85,7 @@ export const closeBrowser = async (): Promise<void> => {
     discoveryBrowser = null
     await launched?.close().catch(() => undefined)
   }
-  if (launching) await launching
+  if (launching) await launching.catch(() => undefined)
   if (browser) {
     await browser.close()
     browser = null
@@ -119,19 +126,33 @@ export const playwrightRenderUntil = async (
   url: string,
   options: { headless: boolean; readySelector: string; timeoutMs?: number }
 ): Promise<PlaywrightFetchResult | null> => {
-  const b = await getBrowser(options.headless)
-  const page = await b.newPage()
+  let page: Page | undefined
   try {
+    // Inside the try: a browser that won't launch is a failed render, not a failed crawl
+    page = await (await getBrowser(options.headless)).newPage()
     const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
     // Attached, not visible: a custom element can be in the page before it has any size
     await page.waitForSelector(options.readySelector, { state: 'attached', timeout: options.timeoutMs ?? 30000 })
-    // Let the rest of the list finish rendering after the first item appears
-    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined)
+    await waitForSteadyCount(page, options.readySelector)
     return { html: await page.content(), statusCode: response?.status() ?? 200, finalUrl: page.url() }
   } catch {
     return null
   } finally {
-    await page.close()
+    await page?.close().catch(() => undefined)
+  }
+}
+
+// The menu keeps growing after its first item appears (more categories load from the vendor's
+// API): wait until the item count holds still across two reads, up to STEADY_MAX_MS
+const STEADY_POLL_MS = 750
+const STEADY_MAX_MS = 15000
+const waitForSteadyCount = async (page: Page, selector: string): Promise<void> => {
+  let last = -1
+  for (let waited = 0; waited < STEADY_MAX_MS; waited += STEADY_POLL_MS) {
+    const count = await page.locator(selector).count()
+    if (count === last) return
+    last = count
+    await page.waitForTimeout(STEADY_POLL_MS)
   }
 }
 
