@@ -25,7 +25,7 @@ Every generator takes its look from the site's **vertical** (dental, legal, home
 
 | Flag | Package | Description |
 |---|---|---|
-| _(default)_ or `--lovable` | `@modernizer/generator-lovable` | Builds a prompt from the schema and opens `lovable.dev` in the browser with `?autosubmit=true`. No API key required; the user logs into Lovable and the project builds automatically. |
+| _(default)_ or `--lovable` | `@modernizer/generator-lovable` | Builds a prompt from the schema and creates the Lovable project through a `claude -p` session that uses the Lovable MCP server already connected in Claude Code, then prints the project, editor and preview links. Lovable only allows approved partners to call its MCP server from their own clients, which is why it goes through Claude Code. Without Claude Code or a Lovable server it falls back to opening `lovable.dev` in the browser with `?autosubmit=true`. Optional: `LOVABLE_MCP_SERVER` (the server name, when `claude mcp list` can't find it) and `LOVABLE_WORKSPACE_ID`. |
 | `--claude` | `@modernizer/generator-claude` | Writes a complete Next.js project with the Claude API: one call designs the navbar, footer and design system, then one call per page. Needs `ANTHROPIC_API_KEY`; costs roughly $0.50 to $1.80 per site. |
 | `--local` | `@modernizer/generator-local` | Writes a complete Next.js project to disk using a deterministic template generator and pre-built block components. No API key required. |
 

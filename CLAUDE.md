@@ -43,6 +43,6 @@ Use Anthropic SDK with model `claude-sonnet-5` for all LLM calls. Always validat
 
 ## Generation Modes
 
-**Default (Lovable):** Builds a structured prompt from the SiteSchema and opens `https://lovable.dev/?autosubmit=true#prompt=...` in the browser. The user logs into Lovable and the project builds automatically — no API keys or OAuth required. The client gets a Lovable project they can edit via Lovable's no-code UI.
+**Default (Lovable):** Builds a structured prompt from the SiteSchema and creates the Lovable project through a `claude -p` session allowed only the Lovable MCP server's tools (and Read for the brief), which ends with a `LOVABLE_RESULT:` line the CLI parses. Lovable rejects direct MCP clients that aren't approved partners, so don't call its MCP server from the CLI. Without Claude Code or a connected Lovable server it falls back to opening `https://lovable.dev/?autosubmit=true#prompt=...` in the browser (through a local redirect page, since the URL can pass Windows' command-length limit). The client gets a Lovable project they can edit via Lovable's no-code UI.
 
 **`--local`:** Runs `@modernizer/generator` to produce a complete Next.js + Tailwind CSS project on disk using pre-built block components.
