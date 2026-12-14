@@ -47,7 +47,9 @@ export const classifyBlocks = async (
     console.warn(`  [warn] page "${pageTitle}": output ran past the token limit; classifying it in two halves`)
     const first = await classifyBlocks(pageTitle, rawBlocks.slice(0, middle))
     const second = await classifyBlocks(pageTitle, rawBlocks.slice(middle))
-    return { archetype: first.archetype, blocks: [...first.blocks, ...second.blocks] }
+    // A half that fell back to generic says nothing about the page; take the other half's type
+    const archetype = first.archetype === PageArchetype.Generic ? second.archetype : first.archetype
+    return { archetype, blocks: [...first.blocks, ...second.blocks] }
   }
 
   const result = classificationResponseSchema.safeParse(toolResult)
@@ -95,7 +97,14 @@ export const classifyBlocks = async (
   if (missing.length) {
     console.warn(`  [warn] page "${pageTitle}": no output for block(s) ${missing.join(', ')}; kept them as generic sections`)
   }
-  const blocks = rawBlocks.flatMap((raw, i): ContentBlock[] => valid.get(i) ?? [{ type: 'generic_section', rawHtml: raw.html }])
+  // A generic_section carries its whole input's HTML, so next to typed outputs from the same input
+  // it would show their content twice: keep it only when it's that input's only output
+  const blocks = rawBlocks.flatMap((raw, i): ContentBlock[] => {
+    const outputs = valid.get(i)
+    if (!outputs) return [{ type: 'generic_section', rawHtml: raw.html }]
+    const typed = outputs.filter((b) => b.type !== 'generic_section')
+    return typed.length ? typed : outputs
+  })
 
   return { archetype: validated.archetype, blocks }
 }

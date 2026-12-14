@@ -85,6 +85,35 @@ describe('classifyBlocks robustness', () => {
   })
 })
 
+describe('classifyBlocks review follow-ups', () => {
+  beforeEach(() => vi.mocked(callLlmWithTool).mockReset())
+
+  it('drops a generic_section that sits next to typed outputs from the same input', async () => {
+    vi.mocked(callLlmWithTool).mockResolvedValue({
+      archetype: 'home',
+      blocks: [
+        { index: 0, type: 'generic_section' },
+        { index: 1, type: 'text_section', body: 'Serving amazing lattes.' },
+        { index: 1, type: 'generic_section' },
+      ],
+    })
+    expect((await classifyBlocks('Home', RAW)).blocks).toEqual([
+      { type: 'generic_section', rawHtml: RAW[0]?.html },
+      { type: 'text_section', body: 'Serving amazing lattes.' },
+    ])
+  })
+
+  it('takes the page type from the half that classified when the other fell back to generic', async () => {
+    vi.mocked(callLlmWithTool)
+      .mockRejectedValueOnce(new LlmTruncatedError(16_000))
+      .mockRejectedValueOnce(new LlmTruncatedError(16_000))
+      .mockResolvedValueOnce({ archetype: 'contact', blocks: [{ index: 0, type: 'contact_info', phone: '(757) 648-1777' }] })
+    const result = await classifyBlocks('Contact', RAW)
+    expect(result.archetype).toBe('contact')
+    expect(result.blocks.map((b) => b.type)).toEqual(['generic_section', 'contact_info'])
+  })
+})
+
 describe('classifyBlocks null fields', () => {
   beforeEach(() => vi.mocked(callLlmWithTool).mockReset())
 

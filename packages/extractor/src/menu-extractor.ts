@@ -99,17 +99,18 @@ export const withoutMenuMarkup = (html: string, vendor: string): string => {
 }
 
 /**
- * A page that carries a vendor menu. The home page keeps everything and gets the menu at the end.
- * Any other page is the site's Menu page: a compact "Menu" hero in place of its own, its other
- * content (hours, a note) and then the menu.
+ * A page that carries a vendor menu. The site's Menu page (one per site, never the home page)
+ * gets a compact "Menu" hero in place of a leading hero of its own, keeps the rest of its content
+ * (hours, a catering band) and then the menu. Any other page keeps its title, type and content
+ * with the menu added at the end.
  */
 export const withMenu = (
   classified: { archetype: PageArchetype; blocks: ContentBlock[] },
   menu: MenuBlock,
-  isHome: boolean
+  asMenuPage: boolean
 ): { archetype: PageArchetype; blocks: ContentBlock[]; menuPage: boolean } => {
-  if (isHome) return { ...classified, blocks: [...classified.blocks, menu], menuPage: false }
-  const content = classified.blocks.filter((b) => b.type !== 'hero')
+  if (!asMenuPage) return { ...classified, blocks: [...classified.blocks, menu], menuPage: false }
+  const content = classified.blocks[0]?.type === 'hero' ? classified.blocks.slice(1) : classified.blocks
   return { archetype: PageArchetype.Generic, blocks: [{ type: 'hero', heading: 'Menu', compact: true }, ...content, menu], menuPage: true }
 }
 

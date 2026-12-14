@@ -70,12 +70,7 @@ export const callLlmWithTool = async <T>(
     messages: [{ role: 'user', content: prompt }],
   })
 
-  const block = response.content.find((b) => b.type === 'tool_use')
-  if (response.stop_reason === 'max_tokens') throw new LlmTruncatedError(maxTokens)
-  if (!block || block.type !== 'tool_use') {
-    throw new Error('LLM did not return a tool_use block')
-  }
-
+  // Counted before any check below: a truncated call is billed in full
   const { input_tokens, output_tokens } = response.usage
   usage.calls += 1
   usage.inputTokens += input_tokens
@@ -83,6 +78,12 @@ export const callLlmWithTool = async <T>(
   usage.estimatedCostUsd +=
     (input_tokens / 1_000_000) * COST_PER_M_INPUT +
     (output_tokens / 1_000_000) * COST_PER_M_OUTPUT
+
+  if (response.stop_reason === 'max_tokens') throw new LlmTruncatedError(maxTokens)
+  const block = response.content.find((b) => b.type === 'tool_use')
+  if (!block || block.type !== 'tool_use') {
+    throw new Error('LLM did not return a tool_use block')
+  }
 
   return block.input as T
 }

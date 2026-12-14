@@ -72,6 +72,8 @@ export const extract = async (
 
   // --- LLM: per-page block classification (1 call per page, sequential to respect rate limits) ---
   const pages = []
+  // Only the first non-home page with the vendor's menu becomes the site's Menu page
+  let menuPageTaken = false
   for (const [i, result] of uniqueResults.entries()) {
     const html = contentHtml[result.url] ?? result.rawHtml
     const metadata = extractMetadata(result.rawHtml, result.url)
@@ -82,7 +84,9 @@ export const extract = async (
       : null
     if (menu) console.log(`  page ${i + 1}/${uniqueResults.length}: ${metadata.title} has a ${vendor} menu`)
     const classified = await classifyPage(metadata.title, menu && vendor ? withoutMenuMarkup(html, vendor) : html, i, uniqueResults.length)
-    const { archetype, blocks, menuPage } = menu ? withMenu(classified, menu, i === 0) : { ...classified, menuPage: false }
+    const asMenuPage = menu !== null && i !== 0 && !menuPageTaken
+    if (asMenuPage) menuPageTaken = true
+    const { archetype, blocks, menuPage } = menu ? withMenu(classified, menu, asMenuPage) : { ...classified, menuPage: false }
 
     pages.push({
       url: result.finalUrl,
@@ -114,7 +118,7 @@ export const extract = async (
   console.log(`  images: ${images.length} found, logo ${logoUrl ? 'found' : 'not found'}, hero ${heroImageUrl ?? 'none suitable'}`)
   // The home page's own hero goes first, without duplicate bands around it, and shows the chosen photo
   const home = pages[0]
-  if (home) home.blocks = tidyHomeBlocks(home.blocks, heroImageUrl, siteData.siteName)
+  if (home) home.blocks = tidyHomeBlocks(home.blocks, heroImageUrl)
 
   const siteSchema = {
     rootUrl,
