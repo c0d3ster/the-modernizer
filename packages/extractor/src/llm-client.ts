@@ -39,11 +39,27 @@ export interface LlmTool {
   input_schema: { type: 'object'; properties?: Record<string, unknown>; required?: string[]; [key: string]: unknown }
 }
 
+/** The model ran out of output tokens, so its tool input is cut short and can't be trusted. */
+export class LlmTruncatedError extends Error {
+  constructor(maxTokens: number) {
+    super(`LLM output hit the ${maxTokens}-token limit`)
+    this.name = 'LlmTruncatedError'
+  }
+}
+
+export interface LlmCallOptions {
+  maxTokens?: number
+}
+
 // Text, or text and images (e.g. hero candidates) as content blocks
-export const callLlmWithTool = async <T>(prompt: string | Anthropic.ContentBlockParam[], tool: LlmTool): Promise<T> => {
+export const callLlmWithTool = async <T>(
+  prompt: string | Anthropic.ContentBlockParam[],
+  tool: LlmTool,
+  { maxTokens = 8192 }: LlmCallOptions = {}
+): Promise<T> => {
   const response = await getClient().messages.create({
     model: MODEL,
-    max_tokens: 8192,
+    max_tokens: maxTokens,
     // claude-sonnet-5 rejects non-default sampling params (temperature: 0 among them) — the old
     // determinism intent is approximated instead with low effort + thinking off, which also keeps
     // this classification call's cost/latency profile close to what it was before the migration.
@@ -55,6 +71,7 @@ export const callLlmWithTool = async <T>(prompt: string | Anthropic.ContentBlock
   })
 
   const block = response.content.find((b) => b.type === 'tool_use')
+  if (response.stop_reason === 'max_tokens') throw new LlmTruncatedError(maxTokens)
   if (!block || block.type !== 'tool_use') {
     throw new Error('LLM did not return a tool_use block')
   }

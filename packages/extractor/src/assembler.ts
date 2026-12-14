@@ -82,11 +82,11 @@ export const extract = async (
       : null
     if (menu) console.log(`  page ${i + 1}/${uniqueResults.length}: ${metadata.title} has a ${vendor} menu`)
     const classified = await classifyPage(metadata.title, menu && vendor ? withoutMenuMarkup(html, vendor) : html, i, uniqueResults.length)
-    const { archetype, blocks, menuOnly } = menu ? withMenu(classified, menu, i === 0) : { ...classified, menuOnly: false }
+    const { archetype, blocks, menuPage } = menu ? withMenu(classified, menu, i === 0) : { ...classified, menuPage: false }
 
     pages.push({
       url: result.finalUrl,
-      title: menuOnly ? 'Menu' : metadata.title,
+      title: menuPage ? 'Menu' : metadata.title,
       archetype,
       ...(metadata.metaDescription && { metaDescription: metadata.metaDescription }),
       ...(metadata.ogImage && { ogImage: metadata.ogImage }),

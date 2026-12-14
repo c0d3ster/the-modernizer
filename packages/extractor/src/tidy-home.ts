@@ -1,4 +1,7 @@
+import * as cheerio from 'cheerio'
 import type { ContentBlock, HeroBlock } from '@modernizer/schema'
+
+import { withoutHiddenText } from './prompts/classify-blocks.js'
 
 // Page builders often leave the home page with leftovers around the hero: a stray block that
 // repeats the hero's own text, or two hero bands in a row (an SEO title band, then the real one).
@@ -38,28 +41,59 @@ const withoutSeoHeadings = (blocks: readonly ContentBlock[]): ContentBlock[] =>
     return { ...b, heading: b.heading.split(SEO_SEPARATOR)[0]?.trim() ?? b.heading }
   })
 
-const textOf = (block: ContentBlock): string => {
-  if (block.type === 'generic_section') return block.rawHtml.replace(/<[^>]+>/g, ' ')
-  if (block.type === 'text_section') return `${block.heading ?? ''} ${block.body}`
-  return ''
-}
+// Hours, phone numbers and addresses are content, never a tagline or a description sentence
+const DAY_OR_TIME = /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b\d{1,2}(:\d{2})?\s*(am|pm)\b/i
+const CONTACT_LIKE = /\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}|\b\d{2,6}\s+\w+.*\b(st|street|rd|road|ave|avenue|blvd|dr|drive|ln|lane|way|ct|suite|ste)\b/i
+const looksLikeDetails = (text: string): boolean => DAY_OR_TIME.test(text) || CONTACT_LIKE.test(text)
 
-/** A section near the top that is only a short tagline ("More than Just Coffee"), said once or twice. */
+/** A section's visible text, entities decoded and screen-reader-only text left out. */
+const visibleText = (html: string): string => cheerio.load(withoutHiddenText(html)).root().text().replace(/\s+/g, ' ').trim()
+
+/**
+ * A section near the top that is only a short tagline ("More than Just Coffee"): a raw section, or
+ * a text section without its own heading, with no links, buttons or media to lose by moving it
+ * into the hero, and nothing that reads like hours or contact details.
+ */
 const taglineOf = (block: ContentBlock): string | undefined => {
-  if (block.type === 'generic_section' && /<(img|video|iframe|form)\b/i.test(block.rawHtml)) return undefined
-  const text = textOf(block).replace(/\s+/g, ' ').trim()
-  if (!text) return undefined
+  let text: string
+  if (block.type === 'generic_section') {
+    if (/<(img|video|iframe|form|a|button|svg|picture)\b/i.test(block.rawHtml)) return undefined
+    text = visibleText(block.rawHtml)
+  } else if (block.type === 'text_section' && !block.heading) {
+    text = block.body.replace(/\s+/g, ' ').trim()
+  } else {
+    return undefined
+  }
+  if (!text || looksLikeDetails(text)) return undefined
   const half = text.slice(0, Math.floor(text.length / 2)).trim()
   const once = half && text === `${half} ${half}` ? half : text
   return once.split(' ').length <= 8 ? once : undefined
 }
 
-/** The first sentence of the site's own description, for a built hero's subheading. */
+// Abbreviations that end in a period mid-sentence
+const ABBREVIATION = /\b(dr|mr|mrs|ms|st|mt|ft|inc|co|corp|ltd|est|jr|sr|no|vs|etc|e\.g|i\.e)\.$/i
+
+/** The first sentence of a description: ends at . ! or ? before a capital, never at an abbreviation. */
+const leadSentence = (text: string): string => {
+  const re = /[.!?](?=\s+[A-Z"'“(]|$)/g
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const candidate = text.slice(0, m.index + 1)
+    if (!ABBREVIATION.test(candidate) && candidate.length >= 25) return candidate
+  }
+  return text
+}
+
+/** The first sentence of the site's own description (prose, not hours), for the hero's subheading. */
 const firstSentence = (blocks: readonly ContentBlock[]): string | undefined => {
-  const body = blocks.find((b) => b.type === 'text_section' && b.body.length >= 60)
+  const isProse = (b: ContentBlock): boolean =>
+    b.type === 'text_section' &&
+    b.body.length >= 60 &&
+    /[.!?]/.test(b.body) &&
+    !/hours/i.test(b.heading ?? '') &&
+    !looksLikeDetails(leadSentence(b.body.replace(/\s+/g, ' ').trim()))
+  const body = blocks.find(isProse)
   if (body?.type !== 'text_section') return undefined
-  const text = body.body.replace(/\s+/g, ' ').trim()
-  const sentence = /^.+?[.!?](?=\s|$)/.exec(text)?.[0] ?? text
+  const sentence = leadSentence(body.body.replace(/\s+/g, ' ').trim())
   return sentence.length <= 160 ? sentence : `${sentence.slice(0, 157).replace(/\s+\S*$/, '')}...`
 }
 
@@ -79,7 +113,8 @@ const withBuiltHero = (blocks: readonly ContentBlock[], siteName: string): Conte
 
 export const tidyHomeBlocks = (input: readonly ContentBlock[], heroImageUrl?: string, siteName?: string): ContentBlock[] => {
   const tidied = withoutSeoHeadings(input)
-  const hasHero = tidied.slice(0, 3).some((b) => b.type === 'hero')
+  // A hero anywhere means the classifier found one; building another would give the page two
+  const hasHero = tidied.some((b) => b.type === 'hero')
   const blocks = !hasHero && siteName ? withBuiltHero(tidied, siteName) : tidied
   const heroAt = blocks.findIndex((b) => b.type === 'hero')
   if (heroAt === -1 || heroAt > 2) return [...blocks]

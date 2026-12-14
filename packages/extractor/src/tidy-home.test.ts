@@ -84,3 +84,34 @@ describe('tidyHomeBlocks without a hero', () => {
     ])
   })
 })
+
+describe('tidyHomeBlocks hero edge cases', () => {
+  const ABOUT: ContentBlock = {
+    type: 'text_section',
+    heading: 'About',
+    body: 'Dr. Smith has served Winchester families since 1990 with gentle dental care. We take most insurance.',
+  }
+  const HOURS: ContentBlock = { type: 'text_section', heading: 'Hours', body: 'Monday 7am-3pm Tuesday 7am-3pm Wednesday 7am-3pm Thursday 7am-3pm Friday 7am-3pm' }
+  const GALLERY: ContentBlock = { type: 'image_gallery', images: [{ url: 'https://x.test/1.jpg' }] }
+
+  it('never takes hours as the tagline or the subheading', () => {
+    const shortHours: ContentBlock = { type: 'text_section', body: 'Mon-Sat 7am-3pm' }
+    const [hero, ...rest] = tidyHomeBlocks([GALLERY, shortHours, HOURS, ABOUT], undefined, 'Smith Dental')
+    expect(hero).toEqual({ type: 'hero', heading: 'Smith Dental', subheading: 'Dr. Smith has served Winchester families since 1990 with gentle dental care.' })
+    expect(rest).toEqual([GALLERY, shortHours, HOURS, ABOUT])
+  })
+
+  it('leaves a section with a link in place and decodes entities and hidden text in a tagline', () => {
+    const linked: ContentBlock = { type: 'generic_section', rawHtml: '<p>More than Just Coffee</p><a href="/menu">View Menu</a>' }
+    expect(tidyHomeBlocks([linked, ABOUT], undefined, 'Cafe')[0]).toMatchObject({ heading: 'Cafe' })
+    const encoded: ContentBlock = { type: 'generic_section', rawHtml: '<h2 class="sr-only">Home</h2><p>Coffee &amp; Pie</p>' }
+    expect(tidyHomeBlocks([encoded, ABOUT], undefined, 'Cafe')[0]).toMatchObject({ heading: 'Coffee & Pie' })
+  })
+
+  it('does not build a second hero when the classifier put one further down', () => {
+    const notice: ContentBlock = { type: 'text_section', body: 'We are closed on holidays this year, sorry for any trouble.' }
+    const hero: ContentBlock = { type: 'hero', heading: 'Welcome' }
+    const blocks = tidyHomeBlocks([notice, notice, GALLERY, hero, ABOUT], undefined, 'Acme')
+    expect(blocks.filter((b) => b.type === 'hero')).toHaveLength(1)
+  })
+})
