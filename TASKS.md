@@ -47,6 +47,7 @@ Spec reference: docs/market-discovery.md defines the discovery pipeline, scoring
   - Acceptance: the 17 Hands fixture produces a `MenuBlock` with every category and item and the right prices; the generated site renders the menu page with a working order button.
   - Priority: needed for the 17 Hands case study, alongside c0d3ster C0D-16 and C0D-21.
   - Unblocked (2026-12-13): overnight sessions can use Playwright now (nightlight PR 165), so the session can crawl the 17handscoffee.com menu page and save it as the fixture.
+  - Findings (2026-12-14): `17handscoffee.com/order` renders its menu in the browser from Menufy's API (location `17392`, `api.menufy.com/v1/locations/17392/categories/all`), so the static HTML has no menu. Save the Playwright-rendered `/order` DOM as the fixture and extract from that markup. The site links ordering only to its own `/order` page plus `checkout.menufy.com`; no Menufy-hosted menu URL was found, so the `orderUrl` NEEDS HUMAN above still stands (ask Menufy or the client).
 
 ## Research (agent can draft findings, human decides)
 
