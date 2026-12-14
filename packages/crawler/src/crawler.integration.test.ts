@@ -27,6 +27,13 @@ const PAGES: Record<string, string> = {
   </body></html>`,
 }
 
+// Like Menufy's /order: an empty shell that a script fills with the menu after load. Not linked
+// from the other pages, so only the vendor render reaches it.
+const ORDER_PAGE = `<html><head><title>Order</title></head><body><main id="menu">${'Loading the menu. '.repeat(20)}</main>
+  <script>setTimeout(() => {
+    document.getElementById('menu').innerHTML = '<new-menufy-category><div class="category-name">Coffee</div><new-menufy-item-card item-name="Latte" item-price="4.5"></new-menufy-item-card></new-menufy-category>'
+  }, 300)</script></body></html>`
+
 let server: Server
 let baseUrl: string
 
@@ -34,7 +41,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => {
     server = createServer((req, res) => {
       const path = req.url ?? '/'
-      const html = PAGES[path]
+      const html = path === '/order' ? ORDER_PAGE : PAGES[path]
       if (html) {
         res.writeHead(200, { 'content-type': 'text/html' })
         res.end(html)
@@ -98,4 +105,17 @@ describe('crawl (integration)', () => {
     const unique = new Set(urls)
     expect(unique.size).toBe(urls.length)
   }, 30000)
+
+  it('renders the ordering vendor\'s menu page and waits for the menu', async () => {
+    const results = await crawl(baseUrl, { maxPages: 10, delayMs: 0, respectRobotsTxt: false, orderingVendor: 'Menufy', playwrightHeadless: true })
+    const order = results.find((r) => r.url.endsWith('/order'))
+    expect(order?.fetchMethod).toBe('playwright')
+    expect(order?.rawHtml).toContain('item-name="Latte"')
+    expect(results.filter((r) => r.url.endsWith('/order'))).toHaveLength(1)
+  }, 60_000)
+
+  it('leaves the menu page out without an ordering vendor', async () => {
+    const results = await crawl(baseUrl, { maxPages: 10, delayMs: 0, respectRobotsTxt: false })
+    expect(results.some((r) => r.url.endsWith('/order'))).toBe(false)
+  })
 })

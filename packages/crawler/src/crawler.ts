@@ -1,12 +1,13 @@
-import { playwrightFetch, closeBrowser, resolvePlaywrightHeadless } from './playwright-fetcher.js'
+import { playwrightFetch, playwrightRenderUntil, closeBrowser, resolvePlaywrightHeadless } from './playwright-fetcher.js'
 import { staticFetch } from './static-fetcher.js'
 import { extractImages, extractLinks, extractTitle } from './link-extractor.js'
 import { fetchDisallowedPaths, isAllowed } from './robots.js'
 import { normalizeUrl } from './url-utils.js'
 import type { CrawlOptions } from './types.js'
+import { VENDOR_MENU_PAGES } from './vendor-pages.js'
 import type { CrawlResult } from '@modernizer/schema'
 
-const DEFAULT_OPTIONS: Required<Omit<CrawlOptions, 'onPageCrawled' | 'playwrightHeadless'>> = {
+const DEFAULT_OPTIONS: Required<Omit<CrawlOptions, 'onPageCrawled' | 'playwrightHeadless' | 'orderingVendor'>> = {
   maxPages: 100,
   maxDepth: 3,
   concurrency: 3,
@@ -101,6 +102,33 @@ export const crawl = async (
       if (queue.length > 0 && opts.delayMs > 0) {
         await delay(opts.delayMs)
       }
+    }
+
+    // The vendor's menu page is drawn by script: render it and wait for the menu, replacing the
+    // empty shell a static fetch got (or adding it when the crawl never reached it)
+    const vendorPages = options.orderingVendor ? VENDOR_MENU_PAGES[options.orderingVendor] : undefined
+    for (const path of vendorPages?.paths ?? []) {
+      const url = normalizeUrl(new URL(path, rootUrl).toString())
+      const rendered = await playwrightRenderUntil(url, { headless: playwrightHeadless, readySelector: vendorPages!.readySelector })
+      if (!rendered) {
+        console.warn(`  ${options.orderingVendor} menu didn't render at ${url}; the site will have no menu`)
+        continue
+      }
+      const crawlResult: CrawlResult = {
+        url,
+        finalUrl: rendered.finalUrl,
+        title: extractTitle(rendered.html),
+        rawHtml: rendered.html,
+        statusCode: rendered.statusCode,
+        fetchMethod: 'playwright',
+        images: extractImages(rendered.html, rendered.finalUrl),
+        assets: [],
+        internalLinks: [],
+        crawledAt: new Date().toISOString(),
+      }
+      const existing = results.findIndex((r) => r.url === url || normalizeUrl(r.finalUrl) === normalizeUrl(rendered.finalUrl))
+      if (existing >= 0) results[existing] = { ...crawlResult, internalLinks: results[existing]!.internalLinks }
+      else results.push(crawlResult)
     }
   } finally {
     await closeBrowser()
