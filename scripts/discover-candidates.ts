@@ -75,8 +75,9 @@ export const MAX_RESULTS_PER_QUERY = PAGE_SIZE * MAX_PAGES_PER_QUERY
 // whose truncated flag missed queries that returned exactly 60.
 export const isCapped = ({ resultCount, truncated }: { resultCount: number; truncated: boolean }): boolean =>
   truncated || resultCount >= MAX_RESULTS_PER_QUERY
+// No upper bound: busy local businesses (restaurants and cafes especially) pass hundreds of
+// reviews fast, and a high count says nothing about whether their site needs work
 const MIN_REVIEW_COUNT = 5
-const MAX_REVIEW_COUNT = 500
 
 const textSearchRateLimit = createRateLimiter(PAGE_DELAY_MS)
 
@@ -326,8 +327,7 @@ export const routeStage2 = (records: RawPlaceResultWithVertical[]): Stage2Routin
       greenfield.push(record)
       continue
     }
-    const outOfBounds = record.reviewCount < MIN_REVIEW_COUNT || record.reviewCount > MAX_REVIEW_COUNT
-    if (outOfBounds || isKnownChain(record.name)) {
+    if (record.reviewCount < MIN_REVIEW_COUNT || isKnownChain(record.name)) {
       filteredCount += 1
       continue
     }

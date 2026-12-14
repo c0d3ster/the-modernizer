@@ -222,7 +222,7 @@ Stage 1 — Discovery (Google Places API per business type)
   ↓
 Stage 2 — Route by website presence
   → no website → greenfield-leads.csv (direct outreach, new build via c0d3ster)
-  → has website + review_count < 5 or > 500 → drop
+  → has website + review_count < 5 → drop
   → has website + chain detected (Domino's, Jiffy Lube, etc.) → drop
   → has website → continue to scoring
   ↓
