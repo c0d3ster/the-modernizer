@@ -741,6 +741,38 @@ describe('scoreCandidate', () => {
     expect(scored.staticScore.score).toBe(80)
   })
 
+  it('captures site content from the homepage and the linked about page', async () => {
+    const pages: Record<string, string> = {
+      'https://goodplumbing.example.com': `<html><head><title>Good Plumbing Co</title></head><body>
+        <header><img src="/logo.png" alt="Good Plumbing Co"><nav><a href="/">Home</a><a href="/about">About</a></nav></header>
+        <h1>Plumbing done right</h1></body></html>`,
+      'https://goodplumbing.example.com/about': '<html><body><p>Three generations of plumbers serving Virginia Beach with honest prices.</p></body></html>',
+    }
+    const fetchPage = vi.fn(async (url: string) => fetchResult(url, pages[url] ?? '<html></html>'))
+    const scored = await scoreReachable(baseCandidate, { fetchPage, fetchSnapshots: async () => [], fetchPsi: async () => null, now })
+
+    expect(fetchPage).toHaveBeenCalledWith('https://goodplumbing.example.com/about')
+    expect(scored.siteContent).toMatchObject({
+      siteName: 'Good Plumbing Co',
+      headline: 'Plumbing done right',
+      logoUrl: 'https://goodplumbing.example.com/logo.png',
+      about: 'Three generations of plumbers serving Virginia Beach with honest prices.',
+    })
+  })
+
+  it('scores the site with null site content when the capture fails', async () => {
+    const scored = await scoreReachable(baseCandidate, {
+      fetchPage: async (url) => fetchResult(url, MODERN_HTML),
+      fetchSnapshots: async () => [],
+      fetchPsi: async () => null,
+      captureContent: async () => {
+        throw new Error('boom')
+      },
+      now,
+    })
+    expect(scored.siteContent).toBeNull()
+  })
+
   it('returns the candidate with why its site could not be scored', async () => {
     const result = await scoreCandidate(baseCandidate, {
       fetchPage: async () => null,
@@ -775,6 +807,7 @@ const scoredFixture = (overrides: Partial<ScoredCandidate> = {}): ScoredCandidat
   psi: null,
   platform: [],
   detectedFeatures: [],
+  siteContent: null,
   ...overrides,
 })
 

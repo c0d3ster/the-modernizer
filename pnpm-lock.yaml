@@ -557,6 +557,9 @@ importers:
       '@modernizer/discovery':
         specifier: workspace:*
         version: link:../packages/discovery
+      '@modernizer/extractor':
+        specifier: workspace:*
+        version: link:../packages/extractor
       '@modernizer/schema':
         specifier: workspace:*
         version: link:../packages/schema

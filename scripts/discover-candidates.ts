@@ -37,14 +37,17 @@ import type {
   StaticV2Result,
   VisualOutcome,
 } from '@modernizer/discovery'
+import { captureSiteContent } from '@modernizer/extractor'
+import type { SitePage } from '@modernizer/extractor'
 import {
   CANDIDATE_SCORE_COLUMNS,
   CSV_LIST_SEPARATOR,
   detectedProjectFeatureSchema,
+  leadSiteContentSchema,
   parseCsvRecords,
   searchAreaSchema,
 } from '@modernizer/schema'
-import type { DetectedProjectFeature, SearchArea } from '@modernizer/schema'
+import type { DetectedProjectFeature, LeadSiteContent, SearchArea } from '@modernizer/schema'
 import { z } from 'zod'
 
 const PLACES_TEXT_SEARCH_ENDPOINT = 'https://places.googleapis.com/v1/places:searchText'
@@ -749,6 +752,8 @@ export interface ScoredCandidate extends ContinuingCandidate {
   // From the browser inspection; platform falls back to the static homepage HTML without one
   platform: string[]
   detectedFeatures: DetectedProjectFeature[]
+  // The site's content for the export (docs/prd/lead-map.md "Site content"); null when capture failed
+  siteContent: LeadSiteContent | null
 }
 
 export interface ScoringOptions {
@@ -759,6 +764,9 @@ export interface ScoringOptions {
   fetchPsi?: (url: string) => Promise<PsiScoreResult | null>
   // Screenshots the site and scores it with Claude; omitted = no visual score
   scoreVisual?: (url: string, slug: string) => Promise<VisualOutcome | null>
+  // Builds the site content from the homepage; defaults to the extractor's capture, which loads the
+  // about and contact pages with fetchPage
+  captureContent?: (home: SitePage) => Promise<LeadSiteContent | null>
   concurrency?: number
   now?: Date
   onProgress?: (event: ScoringProgress) => void
@@ -791,6 +799,14 @@ export interface ScoringResult {
 export const candidateSlug = (name: string): string =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'site'
 
+// A linked page for site content: only one that loaded as the business's page
+const contentPageFetcher =
+  (fetchPage: PageFetcher) =>
+  async (url: string): Promise<SitePage | null> => {
+    const { page } = settle(await fetchPage(url))
+    return page && !classifyLoadedPage(page.html) ? { url: page.finalUrl, rawHtml: page.html } : null
+  }
+
 export const scoreCandidate = async (
   candidate: ContinuingCandidate,
   {
@@ -799,6 +815,7 @@ export const scoreCandidate = async (
     fetchSnapshots = fetchCdxSnapshots,
     fetchPsi = fetchPsiScore,
     scoreVisual,
+    captureContent = (home): Promise<LeadSiteContent> => captureSiteContent(home, contentPageFetcher(fetchPage)),
     now = new Date(),
   }: ScoringOptions = {}
 ): Promise<ScoredCandidate | UnreachableCandidate> => {
@@ -822,8 +839,13 @@ export const scoreCandidate = async (
 
   const staticV2 = computeStaticV2({ html: homepage.html, now })
 
-  // Stage 4: PSI and the visual score run side by side. Both return null when unavailable.
-  const [psi, visual] = await Promise.all([fetchPsi(homepage.url), scoreVisual ? scoreVisual(homepage.url, candidateSlug(candidate.name)) : null])
+  // Stage 4: PSI, the visual score and the site content capture run side by side. Each gives null
+  // when unavailable; a capture that fails doesn't fail the score.
+  const [psi, visual, siteContent] = await Promise.all([
+    fetchPsi(homepage.url),
+    scoreVisual ? scoreVisual(homepage.url, candidateSlug(candidate.name)) : null,
+    captureContent({ url: homepage.url, rawHtml: homepage.html }).catch(() => null),
+  ])
   const final = computeFinalScore({ visual: visual?.points ?? null, staticScore: staticV2.score, psiScore: psi })
 
   return {
@@ -840,6 +862,7 @@ export const scoreCandidate = async (
     visual,
     platform: visual?.platform.length ? visual.platform : detectPlatforms(homepage.html),
     detectedFeatures: visual?.detectedFeatures ?? [],
+    siteContent,
   }
 }
 
@@ -1275,6 +1298,8 @@ export const CONTINUING_CANDIDATES_FILE = 'continuing-candidates.json'
 export const GREENFIELD_LEADS_FILE = 'greenfield-leads.csv'
 export const UNREACHABLE_FILE = 'unreachable.csv'
 export const INSPECTIONS_FILE = 'inspections.json'
+// LeadSiteContent (or null) per place_id, for push-run
+export const SITE_CONTENT_FILE = 'site-content.json'
 
 const isNotFound = (err: unknown): boolean => err instanceof Error && 'code' in err && err.code === 'ENOENT'
 
@@ -1619,16 +1644,18 @@ const PITCH_COLUMN = CANDIDATES_CSV_HEADER.indexOf('pitch')
 const PLACE_ID_COLUMN = CANDIDATES_CSV_HEADER.indexOf('place_id')
 
 const inspectionsFileSchema = z.record(z.string(), z.array(detectedProjectFeatureSchema))
+export const siteContentFileSchema = z.record(z.string(), leadSiteContentSchema.nullable())
 
 // What a run folder already holds, for --resume. Scored rows are kept as CSV cells (they can come
 // from an older version of this script), re-keyed to today's columns by header name.
 export interface ExistingRun {
   scoredRows: string[][]
   inspections: Record<string, DetectedProjectFeature[]>
+  siteContent: Record<string, LeadSiteContent | null>
   summary: RunSummary | null
 }
 
-export const EMPTY_RUN: ExistingRun = { scoredRows: [], inspections: {}, summary: null }
+export const EMPTY_RUN: ExistingRun = { scoredRows: [], inspections: {}, siteContent: {}, summary: null }
 
 const readOptionalText = async (filePath: string): Promise<string | null> => {
   try {
@@ -1648,9 +1675,11 @@ export const alignCandidateRows = (text: string): string[][] => {
 export const readExistingRun = async (dir: string): Promise<ExistingRun> => {
   const candidatesText = await readOptionalText(path.join(dir, CANDIDATES_FILE))
   const inspectionsText = await readOptionalText(path.join(dir, INSPECTIONS_FILE))
+  const siteContentText = await readOptionalText(path.join(dir, SITE_CONTENT_FILE))
   return {
     scoredRows: candidatesText === null ? [] : alignCandidateRows(candidatesText),
     inspections: inspectionsText === null ? {} : inspectionsFileSchema.parse(JSON.parse(inspectionsText)),
+    siteContent: siteContentText === null ? {} : siteContentFileSchema.parse(JSON.parse(siteContentText)),
     summary: await readRunSummaryFile(dir),
   }
 }
@@ -1681,7 +1710,7 @@ export const withScoringCounts = (summary: RunSummary, counts: ScoringCounts, sc
 })
 
 /**
- * Rewrites candidates.csv, inspections.json, unreachable.csv and run-summary.json after every
+ * Rewrites candidates.csv, inspections.json, site-content.json, unreachable.csv and run-summary.json after every
  * scored site, so a run that's stopped keeps what it finished and `--resume` can pick it up.
  * Writes are queued one at a time; a write error is kept and thrown by `finish`.
  */
@@ -1745,7 +1774,12 @@ export class RunWriter {
       path.join(this.outDir, CANDIDATES_FILE),
       [toCsvRow([...CANDIDATES_CSV_HEADER]), ...rows.map(toCsvRow)].join('\n') + '\n'
     )
+    const siteContent = {
+      ...this.existing.siteContent,
+      ...Object.fromEntries(this.scored.map((candidate) => [candidate.placeId, candidate.siteContent])),
+    }
     await writeFileSafely(path.join(this.outDir, INSPECTIONS_FILE), JSON.stringify(inspections, null, 2) + '\n')
+    await writeFileSafely(path.join(this.outDir, SITE_CONTENT_FILE), JSON.stringify(siteContent, null, 2) + '\n')
     await writeFileSafely(path.join(this.outDir, UNREACHABLE_FILE), unreachableToCsv(this.unreachable))
     await writeFileSafely(
       path.join(this.outDir, RUN_SUMMARY_FILE),
