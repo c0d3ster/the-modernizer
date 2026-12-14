@@ -64,36 +64,53 @@ const MENU_EXTRACTORS: Readonly<Record<string, (rawHtml: string, pageUrl?: strin
 
 // Each vendor's menu markup, removed before the page's other content is classified so the menu
 // isn't classified a second time as generic sections
-// The vendor's whole ordering app goes, not just the cards: its cart, order-type picker,
-// announcement bar and location widget otherwise come through as raw-HTML sections. Menufy's
-// app is all custom elements, so they're matched by tag name prefix.
-const MENU_MARKUP: Readonly<Record<string, { tagPrefixes: readonly string[]; selector: string }>> = {
-  Menufy: { tagPrefixes: ['menufy-', 'new-menufy-'], selector: '[id^="menufy-"], [id^="ordering-"], cart-context, #expand-all-btn' },
+// The vendor's ordering controls go with the menu: otherwise its cart, order-type picker and
+// announcement bar come through as raw-HTML sections. Only named controls are removed, never
+// containers: on a rendered Menufy page `cart-context` and `main#ordering-main-content` wrap the
+// whole page, and `new-menufy-hero` / `new-menufy-location-info` hold the name and the hours.
+const MENU_MARKUP: Readonly<Record<string, string>> = {
+  Menufy: [
+    'new-menufy-menu',
+    'new-menufy-category',
+    'new-menufy-item-card',
+    'new-menufy-header',
+    'new-menufy-footer',
+    'new-menufy-icon-legend',
+    'menufy-announcement',
+    'menufy-order-type-and-time',
+    'menufy-coupon-carousel',
+    'menufy-cart',
+    '#menufy-cart',
+    '#ordering-skip-link',
+    '#ordering-cart-status',
+    '#expand-all-btn',
+    'cart-context > .fixed-bottom',
+    'cart-context > .modal',
+  ].join(', '),
 }
 
-/** The page's HTML without the vendor's ordering app (unchanged for a vendor with no extractor). */
+/** The page's HTML without the vendor's menu and ordering controls (unchanged for a vendor with no extractor). */
 export const withoutMenuMarkup = (html: string, vendor: string): string => {
-  const markup = MENU_MARKUP[vendor]
-  if (!markup) return html
+  const selector = MENU_MARKUP[vendor]
+  if (!selector) return html
   const $ = cheerio.load(html)
-  $('*')
-    .filter((_, el) => 'tagName' in el && markup.tagPrefixes.some((prefix) => el.tagName.toLowerCase().startsWith(prefix)))
-    .remove()
-  $(markup.selector).remove()
+  $(selector).remove()
   return $.html()
 }
 
 /**
- * A page that carries a vendor menu: its own classified blocks with the menu after them. Only a
- * page with nothing else on it (not the home page) becomes a plain "Menu" page.
+ * A page that carries a vendor menu. The home page keeps everything and gets the menu at the end.
+ * Any other page is the site's Menu page: a compact "Menu" hero in place of its own, its other
+ * content (hours, a note) and then the menu.
  */
 export const withMenu = (
   classified: { archetype: PageArchetype; blocks: ContentBlock[] },
   menu: MenuBlock,
   isHome: boolean
-): { archetype: PageArchetype; blocks: ContentBlock[]; menuOnly: boolean } => {
-  if (isHome || classified.blocks.length > 0) return { ...classified, blocks: [...classified.blocks, menu], menuOnly: false }
-  return { archetype: PageArchetype.Generic, blocks: [{ type: 'hero', heading: 'Menu', compact: true }, menu], menuOnly: true }
+): { archetype: PageArchetype; blocks: ContentBlock[]; menuPage: boolean } => {
+  if (isHome) return { ...classified, blocks: [...classified.blocks, menu], menuPage: false }
+  const content = classified.blocks.filter((b) => b.type !== 'hero')
+  return { archetype: PageArchetype.Generic, blocks: [{ type: 'hero', heading: 'Menu', compact: true }, ...content, menu], menuPage: true }
 }
 
 /** A menu block from a page's rendered HTML, or null when the vendor has no extractor or the page has no menu. */

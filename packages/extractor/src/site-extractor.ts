@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { callLlmWithTool } from './llm-client.js'
 import { extractSitePrompt, extractSiteTool } from './prompts/extract-site.js'
 import type { ColorCandidate } from './color-extractor.js'
+import { withoutNulls } from './llm-output.js'
 
 const socialLinkSchema = z.object({
   platform: z.string(),
@@ -14,7 +15,11 @@ const socialLinkSchema = z.object({
 const siteExtractionResponseSchema = z.object({
   siteName: z.string(),
   tagline: z.string().optional(),
-  brandColors: brandColorsSchema.optional(),
+  // An object with no primary color counts as no colors, so the candidate fallback below applies
+  brandColors: z.preprocess(
+    (v) => (v && typeof v === 'object' && 'primary' in v && typeof v.primary === 'string' ? v : undefined),
+    brandColorsSchema.optional()
+  ),
   nav: z.array(navItemSchema),
   footer: z
     .object({
@@ -56,7 +61,7 @@ export const extractSiteData = async (
   const prompt = extractSitePrompt(chromeHtml, rootUrl, colorCandidates)
   const toolResult = await callLlmWithTool<unknown>(prompt, extractSiteTool)
 
-  const result = siteExtractionResponseSchema.safeParse(toolResult)
+  const result = siteExtractionResponseSchema.safeParse(withoutNulls(toolResult))
   if (!result.success) {
     console.error('site extraction: schema validation failed', result.error.flatten())
     throw result.error

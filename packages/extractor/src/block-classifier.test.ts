@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { classifyBlocks } from './block-classifier.js'
-import { callLlmWithTool } from './llm-client.js'
+import { LlmTruncatedError, callLlmWithTool } from './llm-client.js'
+import type * as LlmClient from './llm-client.js'
 import { extractMetadata } from './metadata-extractor.js'
+import { extractSiteData } from './site-extractor.js'
 import { withoutHiddenText } from './prompts/classify-blocks.js'
 
-vi.mock('./llm-client.js', () => ({ callLlmWithTool: vi.fn() }))
+vi.mock('./llm-client.js', async (importOriginal) => ({ ...(await importOriginal<typeof LlmClient>()), callLlmWithTool: vi.fn() }))
 
 const RAW = [
   { html: '<h2>Welcome</h2><p>Hello there.</p>' },
@@ -43,6 +45,64 @@ describe('classifyBlocks', () => {
   })
 })
 
+describe('classifyBlocks robustness', () => {
+  beforeEach(() => vi.mocked(callLlmWithTool).mockReset())
+
+  it('lines outputs up by position when the model leaves out the index', async () => {
+    vi.mocked(callLlmWithTool).mockResolvedValue({
+      archetype: 'home',
+      blocks: [
+        { type: 'text_section', heading: 'Welcome', body: 'Hello there.' },
+        { type: 'contact_info', phone: '(757) 648-1777' },
+      ],
+    })
+    expect((await classifyBlocks('Home', RAW)).blocks.map((b) => b.type)).toEqual(['text_section', 'contact_info'])
+  })
+
+  it('drops an invalid output instead of repeating its input next to the valid ones', async () => {
+    vi.mocked(callLlmWithTool).mockResolvedValue({
+      archetype: 'home',
+      blocks: [
+        { index: 0, type: 'text_section', heading: 'Welcome', body: 'Hello there.' },
+        { index: 1, type: 'text_section', body: 'Serving amazing lattes.' },
+        { index: 1, type: 'contact_info', phone: 42 },
+      ],
+    })
+    expect((await classifyBlocks('Home', RAW)).blocks).toEqual([
+      { type: 'text_section', heading: 'Welcome', body: 'Hello there.' },
+      { type: 'text_section', body: 'Serving amazing lattes.' },
+    ])
+  })
+
+  it('classifies a page in halves when the output runs past the token limit', async () => {
+    vi.mocked(callLlmWithTool)
+      .mockRejectedValueOnce(new LlmTruncatedError(16_000))
+      .mockResolvedValueOnce({ archetype: 'home', blocks: [{ index: 0, type: 'text_section', body: 'Hello there.' }] })
+      .mockResolvedValueOnce({ archetype: 'generic', blocks: [{ index: 0, type: 'contact_info', phone: '(757) 648-1777' }] })
+    const result = await classifyBlocks('Home', RAW)
+    expect(result.archetype).toBe('home')
+    expect(result.blocks.map((b) => b.type)).toEqual(['text_section', 'contact_info'])
+  })
+})
+
+describe('classifyBlocks null fields', () => {
+  beforeEach(() => vi.mocked(callLlmWithTool).mockReset())
+
+  it('reads a null optional field as absent instead of rejecting the block', async () => {
+    vi.mocked(callLlmWithTool).mockResolvedValue({
+      archetype: 'home',
+      blocks: [
+        { index: 0, type: 'image_gallery', heading: null, images: [{ url: 'https://x.test/1.jpg', alt: null }] },
+        { index: 1, type: 'contact_info', heading: null, phone: '(757) 648-1777' },
+      ],
+    })
+    expect((await classifyBlocks('Home', RAW)).blocks).toEqual([
+      { type: 'image_gallery', images: [{ url: 'https://x.test/1.jpg' }] },
+      { type: 'contact_info', phone: '(757) 648-1777' },
+    ])
+  })
+})
+
 describe('extractMetadata title', () => {
   it('skips headings hidden for screen readers', () => {
     const html = '<title>Home - 17 HANDS COFFEE</title><h1 class="sr-only">Photo Gallery Slideshow</h1><p>x</p>'
@@ -55,5 +115,16 @@ describe('withoutHiddenText', () => {
   it('drops screen-reader-only text from what the classifier sees', () => {
     expect(withoutHiddenText('<h1 class="sr-only">Photo Gallery Slideshow</h1><img src="a.jpg">')).toBe('<img src="a.jpg">')
     expect(withoutHiddenText('<p>Plain</p>')).toBe('<p>Plain</p>')
+  })
+})
+
+describe('extractSiteData brand colors', () => {
+  beforeEach(() => vi.mocked(callLlmWithTool).mockReset())
+
+  it('falls back to the top color candidate when the model returns colors with no primary', async () => {
+    vi.mocked(callLlmWithTool).mockResolvedValue({ siteName: 'Edgehill', brandColors: { secondary: null }, nav: [], footer: null })
+    const site = await extractSiteData('<footer></footer>', 'https://edgehill.test/', [{ label: 'theme-color', hex: '#336699', confidence: 'high' }])
+    expect(site.siteName).toBe('Edgehill')
+    expect(site.brandColors.primary).toBe('#336699')
   })
 })

@@ -132,16 +132,25 @@ describe('menu pages', () => {
     expect(items?.map((i) => i.imageUrl)).toEqual(['https://static.hungerrush.com/menufy/latte.png', 'https://17handscoffee.com/img/mocha.png'])
   })
 
-  it('removes Menufy\'s ordering app (cart, order type picker) with the menu', () => {
+  it('removes Menufy\'s ordering controls (cart, order type picker, skip link) with the menu', () => {
     const html = withoutMenuMarkup(
-      '<main><h2>Visit us</h2><div id="menufy-cart">Cart $0.00</div><menufy-order-type-and-time>Pickup ASAP</menufy-order-type-and-time><new-menufy-location-info>Open now</new-menufy-location-info><a id="ordering-skip-link">Skip to menu content</a><cart-context><button>View Cart</button></cart-context><button id="expand-all-btn">Collapse Menu</button></main>',
+      '<main><h2>Visit us</h2><div id="menufy-cart">Cart $0.00</div><menufy-order-type-and-time>Pickup ASAP</menufy-order-type-and-time><a id="ordering-skip-link">Skip to menu content</a><cart-context><div class="fixed-bottom"><button>View Cart</button></div></cart-context><button id="expand-all-btn">Collapse Menu</button></main>',
       'Menufy'
     )
     expect(html).toContain('Visit us')
-    expect(html).not.toContain('Cart')
-    expect(html).not.toContain('Pickup')
-    expect(html).not.toContain('Open now')
-    for (const control of ['Skip to menu content', 'View Cart', 'Collapse Menu']) expect(html).not.toContain(control)
+    for (const control of ['Cart $0.00', 'Pickup', 'Skip to menu content', 'View Cart', 'Collapse Menu']) expect(html).not.toContain(control)
+  })
+
+  it('keeps the page content the ordering app wraps: name, hours and the main container', () => {
+    const html = withoutMenuMarkup(
+      `<cart-context><main id="ordering-main-content"><new-menufy-hero>17 HANDS COFFEE</new-menufy-hero>
+        <new-menufy-location-info>Business Hours Monday - Sunday 7:00 AM - 4:00 PM</new-menufy-location-info>
+        <new-menufy-menu><new-menufy-category>Coffee</new-menufy-category></new-menufy-menu></main>
+        <div class="fixed-bottom">View Cart</div></cart-context>`,
+      'Menufy'
+    )
+    for (const kept of ['17 HANDS COFFEE', 'Business Hours', 'ordering-main-content']) expect(html).toContain(kept)
+    for (const gone of ['Coffee</new-menufy-category>', 'View Cart']) expect(html).not.toContain(gone)
   })
 
   it('removes the menu markup before the rest of the page is classified', () => {
@@ -150,14 +159,17 @@ describe('menu pages', () => {
     expect(html).not.toContain('Coffee')
   })
 
-  it('keeps the page\'s own content and the home page, adding the menu after them', () => {
-    expect(withMenu({ archetype: PageArchetype.Generic, blocks: [ABOUT] }, MENU, false)).toEqual({ archetype: PageArchetype.Generic, blocks: [ABOUT, MENU], menuOnly: false })
-    expect(withMenu({ archetype: PageArchetype.Home, blocks: [] }, MENU, true)).toEqual({ archetype: PageArchetype.Home, blocks: [MENU], menuOnly: false })
+  it('keeps the home page as it is, adding the menu after its content', () => {
+    expect(withMenu({ archetype: PageArchetype.Home, blocks: [ABOUT] }, MENU, true)).toEqual({ archetype: PageArchetype.Home, blocks: [ABOUT, MENU], menuPage: false })
   })
 
-  it('turns a page with nothing but the menu into a "Menu" page', () => {
-    const page = withMenu({ archetype: PageArchetype.Generic, blocks: [] }, MENU, false)
-    expect(page.menuOnly).toBe(true)
-    expect(page.blocks).toEqual([{ type: 'hero', heading: 'Menu', compact: true }, MENU])
+  it('makes any other page the Menu page, keeping its content between a "Menu" hero and the menu', () => {
+    const ownHero = { type: 'hero' as const, heading: '17 HANDS COFFEE' }
+    expect(withMenu({ archetype: PageArchetype.Contact, blocks: [ownHero, ABOUT] }, MENU, false)).toEqual({
+      archetype: PageArchetype.Generic,
+      blocks: [{ type: 'hero', heading: 'Menu', compact: true }, ABOUT, MENU],
+      menuPage: true,
+    })
+    expect(withMenu({ archetype: PageArchetype.Generic, blocks: [] }, MENU, false).blocks).toEqual([{ type: 'hero', heading: 'Menu', compact: true }, MENU])
   })
 })
