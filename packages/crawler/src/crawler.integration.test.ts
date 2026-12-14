@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
+import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { crawl } from './crawler.js'
@@ -39,8 +40,13 @@ const ORDER_PAGE = `<html><head><title>Order</title></head><body><main id="menu"
 
 let server: Server
 let baseUrl: string
+// The vendor render tests skip, rather than fail, where no Chromium is installed (CI)
+let canRender = false
 
 beforeAll(async () => {
+  const probe = await chromium.launch({ headless: true, executablePath: process.env.MODERNIZER_CHROMIUM_PATH }).catch(() => null)
+  canRender = probe !== null
+  await probe?.close()
   await new Promise<void>((resolve) => {
     server = createServer((req, res) => {
       const path = req.url ?? '/'
@@ -114,7 +120,8 @@ describe('crawl (integration)', () => {
     expect(unique.size).toBe(urls.length)
   }, 30000)
 
-  it('renders the ordering vendor\'s menu page and waits for the menu', async () => {
+  it('renders the ordering vendor\'s menu page and waits for the menu', async (ctx) => {
+    if (!canRender) return ctx.skip()
     const results = await crawl(baseUrl, { maxPages: 10, delayMs: 0, respectRobotsTxt: false, orderingVendor: 'Menufy', playwrightHeadless: true })
     const order = results.find((r) => r.url.endsWith('/order'))
     expect(order?.fetchMethod).toBe('playwright')
@@ -124,7 +131,8 @@ describe('crawl (integration)', () => {
     expect(results.filter((r) => r.url.endsWith('/order'))).toHaveLength(1)
   }, 60_000)
 
-  it('keeps the menu page within maxPages and respects robots.txt', async () => {
+  it('keeps the menu page within maxPages and respects robots.txt', async (ctx) => {
+    if (!canRender) return ctx.skip()
     const capped = await crawl(baseUrl, { maxPages: 2, delayMs: 0, respectRobotsTxt: false, orderingVendor: 'Menufy', playwrightHeadless: true })
     expect(capped).toHaveLength(2)
     expect(capped.some((r) => r.url.endsWith('/order'))).toBe(true)
