@@ -69,6 +69,16 @@ pnpm modernize https://example.com --schema-only --output ./fixtures
 pnpm modernize --from-schema ./fixtures/schema.json --local --output .generated/example
 ```
 
+## From a discovery lead
+
+`--from-run <dir>` reads a scored lead from a discovery run folder (`candidates.csv` and `inspections.json`) and reuses its URL, business type (for the design profile) and ordering vendor (so the vendor's menu page is rendered and becomes a menu block). Flags you pass still win. Pick the lead by URL, or with `--place-id` when the run has more than one; a one-lead run needs neither. The site is still crawled for page content, since the run keeps only a summary.
+
+`--compare` runs all three generators from one extraction: `<output>/schema.json`, `<output>/local`, `<output>/claude`, then Lovable in your browser.
+
+```bash
+pnpm modernize --from-run leads/17-hands --compare --order-url https://17handscoffee.com/order --output .generated/17hands
+```
+
 ## Comparing Generators
 
 Use `pnpm generate-compare` to run all generators against the same schema and compare outputs side by side. This is the recommended way to evaluate quality differences before pitching to a client.

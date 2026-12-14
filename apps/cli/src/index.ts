@@ -13,9 +13,54 @@ import type { SiteSchema } from '@modernizer/schema'
 import { verticalFromBusinessType, verticalOf } from '@modernizer/design-guide'
 import { generateLovable } from '@modernizer/generator-lovable'
 import { generateWithClaude } from '@modernizer/generator-claude'
+import { readRunLead } from './from-run.js'
 
 const slugify = (name: string): string =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+interface GenerateOptions {
+  output?: string
+  local: boolean
+  claude: boolean
+  compare: boolean
+  verbose: boolean
+}
+
+const show = (dir: string): string => dir.replace(/\\/g, '/')
+
+/** Stage 3: one generator, or all three from the same schema with --compare. */
+const runGenerators = async (schema: SiteSchema, opts: GenerateOptions, log: (msg: string) => void): Promise<void> => {
+  const outDir = resolve(opts.output ?? join('.generated', slugify(schema.siteName)))
+  if (opts.compare) {
+    await mkdir(outDir, { recursive: true })
+    await writeFile(join(outDir, 'schema.json'), JSON.stringify(schema, null, 2))
+    log(`Schema written to ${show(join(outDir, 'schema.json'))}`)
+    log(`[1/3] Local template generator...`)
+    await generateSite(schema, join(outDir, 'local'))
+    log(`[2/3] Claude API generator: ${schema.siteName} (${schema.pages.length} pages)`)
+    await generateWithClaude(schema, join(outDir, 'claude'), opts.verbose)
+    log(`[3/3] Lovable (opening browser)...`)
+    generateLovable(schema, opts.verbose)
+    log(`\nDone! Local: ${show(join(outDir, 'local'))}  Claude: ${show(join(outDir, 'claude'))}  Lovable: check your browser`)
+    log(`  cd ${show(join(outDir, 'local'))} && npm install && npm run dev`)
+    return
+  }
+  if (opts.local || opts.claude) {
+    await mkdir(outDir, { recursive: true })
+    if (opts.local) {
+      log(`Generating: ${schema.siteName} (${schema.pages.length} pages)`)
+      await generateSite(schema, outDir)
+    } else {
+      log(`Generating via Claude API: ${schema.siteName} (${schema.pages.length} pages)`)
+      await generateWithClaude(schema, outDir, opts.verbose)
+    }
+    log(`\nDone! Output: ${show(opts.output ?? outDir)}`)
+    log(`  cd ${show(opts.output ?? outDir)} && npm install && npm run dev`)
+    return
+  }
+  log(`Generating site via Lovable...`)
+  generateLovable(schema, opts.verbose)
+}
 
 const program = new Command()
 
@@ -33,6 +78,9 @@ program
   .option('--vertical <type>', `business type for the design profile: ${VERTICAL_IDS.join(', ')}, or a discovery business type like "plumber" (detected when omitted)`)
   .option('--ordering-vendor <name>', 'online ordering vendor from discovery (e.g. Menufy); its rendered menu page becomes a menu block')
   .option('--order-url <url>', 'where the menu\'s order button goes (one that keeps working after DNS moves)')
+  .option('--from-run <dir>', 'discovery run folder: takes the lead\'s URL, business type and ordering vendor from it instead of re-deriving them (flags still win)')
+  .option('--place-id <id>', 'with --from-run: which lead, when the run has more than one and no URL is given')
+  .option('--compare', 'run all three generators from one extraction: <output>/schema.json, <output>/local, <output>/claude, then Lovable', false)
   .option('--lovable', 'generate via Lovable browser (default when no generator flag is set)', false)
   .option('--claude', 'generate via Claude API (requires ANTHROPIC_API_KEY in .env)', false)
   .option('--local', 'generate a local Next.js project using the deterministic template generator', false)
@@ -59,6 +107,9 @@ program.action(async (url: string | undefined, opts: {
   vertical?: string
   orderingVendor?: string
   orderUrl?: string
+  fromRun?: string
+  placeId?: string
+  compare: boolean
   lovable: boolean
   claude: boolean
   local: boolean
@@ -83,32 +134,23 @@ program.action(async (url: string | undefined, opts: {
       schema = withVertical(schema, opts.vertical)
       log(`  Design profile: ${schema.vertical}`)
 
-      if (opts.local) {
-        const outDir = resolve(opts.output ?? join('.generated', slugify(schema.siteName)))
-        log(`Generating: ${schema.siteName} (${schema.pages.length} pages)`)
-        await mkdir(outDir, { recursive: true })
-        await generateSite(schema, outDir)
-        const displayDir = (opts.output ?? outDir).replace(/\\/g, '/')
-        log(`\nDone! Output: ${displayDir}`)
-        log(`  cd ${displayDir} && npm install && npm run dev`)
-      } else if (opts.claude) {
-        const outDir = resolve(opts.output ?? join('.generated', slugify(schema.siteName)))
-        log(`Generating via Claude API: ${schema.siteName} (${schema.pages.length} pages)`)
-        await mkdir(outDir, { recursive: true })
-        await generateWithClaude(schema, outDir, verbose)
-        const displayDir = (opts.output ?? outDir).replace(/\\/g, '/')
-        log(`\nDone! Output: ${displayDir}`)
-        log(`  cd ${displayDir} && npm install && npm run dev`)
-      } else {
-        log(`Generating site via Lovable...`)
-        generateLovable(schema, verbose)
-      }
+      await runGenerators(schema, opts, log)
       return
+    }
+
+    // ── Stage 0b: reuse what a discovery run already knows ───────────────
+    if (opts.fromRun) {
+      const lead = await readRunLead(resolve(opts.fromRun), { ...(opts.placeId && { placeId: opts.placeId }), ...(url && { url }) })
+      url ??= lead.url
+      if (!opts.orderingVendor && lead.orderingVendor) opts.orderingVendor = lead.orderingVendor
+      if (!opts.vertical && lead.businessType && verticalFromBusinessType(lead.businessType) !== 'general') opts.vertical = lead.businessType
+      log(`From run: ${lead.businessName} (${lead.url})`)
+      log(`  ordering vendor: ${opts.orderingVendor ?? 'none'}, design profile from business type: ${opts.vertical ?? 'detected'}`)
     }
 
     // ── Stage 1: crawl ─────────────────────────────────────────────────────
     if (!url) {
-      process.stderr.write('\nError: <url> is required unless --from-schema is used\n')
+      process.stderr.write('\nError: <url> is required unless --from-schema or --from-run is used\n')
       process.exit(1)
     }
     log(`Crawling ${url}...`)
@@ -144,34 +186,18 @@ program.action(async (url: string | undefined, opts: {
     schema = withVertical(schema, opts.vertical)
     log(`  Design profile: ${schema.vertical}`)
 
-    const outDir = resolve(opts.output ?? join('.generated', slugify(schema.siteName)))
-    await mkdir(outDir, { recursive: true })
-
     // ── Schema-only mode ───────────────────────────────────────────────────
     if (opts.schemaOnly) {
+      const outDir = resolve(opts.output ?? join('.generated', slugify(schema.siteName)))
+      await mkdir(outDir, { recursive: true })
       const schemaPath = join(outDir, 'schema.json')
       await writeFile(schemaPath, JSON.stringify(schema, null, 2))
-      log(`\nSchema written to ${schemaPath.replace(/\\/g, '/')}`)
+      log(`\nSchema written to ${show(schemaPath)}`)
       return
     }
 
     // ── Stage 3: generate ──────────────────────────────────────────────────
-    if (opts.local) {
-      log(`Generating site...`)
-      await generateSite(schema, outDir)
-      const displayDir = (opts.output ?? outDir).replace(/\\/g, '/')
-      log(`\nDone! Output: ${displayDir}`)
-      log(`  cd ${displayDir} && npm install && npm run dev`)
-    } else if (opts.claude) {
-      log(`Generating via Claude API: ${schema.siteName} (${schema.pages.length} pages)`)
-      await generateWithClaude(schema, outDir, verbose)
-      const displayDir = (opts.output ?? outDir).replace(/\\/g, '/')
-      log(`\nDone! Output: ${displayDir}`)
-      log(`  cd ${displayDir} && npm install && npm run dev`)
-    } else {
-      log(`Generating site via Lovable...`)
-      generateLovable(schema, verbose)
-    }
+    await runGenerators(schema, opts, log)
   } catch (err) {
     process.stderr.write(`\nError: ${err instanceof Error ? err.message : String(err)}\n`)
     if (verbose && err instanceof Error && err.stack) {
