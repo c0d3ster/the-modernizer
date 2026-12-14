@@ -162,8 +162,10 @@ export const detectFeatures = (platformPatterns: ReadonlyArray<readonly [string,
       return false
     }
   }) || /add to (cart|bag)/i.test(text)
-  const orderingVendor = vendorIn(sources, ORDERING) ?? vendorIn(assetSources, ORDERING)
-  const ordering = orderingVendor && STORE_PLATFORMS.has(orderingVendor) && !storeEvidence ? null : orderingVendor
+  // Store platforms only count as ordering with a store to buy from; dropping them first keeps a
+  // stray WooCommerce plugin from hiding a real vendor further down the list (Menufy on WordPress)
+  const orderingVendors = storeEvidence ? ORDERING : ORDERING.filter(([name]) => !STORE_PLATFORMS.has(name))
+  const ordering = vendorIn(sources, orderingVendors) ?? vendorIn(assetSources, orderingVendors)
 
   const payLink = [...document.querySelectorAll('a[href]')].some((a) => /pay (my|your) bill|make a payment|pay online|online payment/i.test(innerTextOf(a)))
   const portal = [...document.querySelectorAll('a[href]')]

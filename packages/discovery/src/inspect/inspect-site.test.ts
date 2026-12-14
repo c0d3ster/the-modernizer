@@ -28,6 +28,10 @@ const PAGES: Record<string, string> = {
     `<nav><a href="/menu">Menu</a><a href="/order">Order online</a></nav><img src="/static.hungerrush.com/menufy/logo.png" alt="">${filler}`,
     '<link rel="stylesheet" href="/static.hungerrush.com/menufy/site.css">'
   ),
+  // A WordPress site with the WooCommerce plugin but no store, whose ordering is Menufy.
+  '/menufy-woo': page(
+    `<img src="/static.hungerrush.com/menufy/logo.png" alt="">${filler}<script src="/wp-content/plugins/woocommerce/assets/js/frontend.js"></script>`
+  ),
   // A wide element with overflow-x hidden on body can't be scrolled to by a visitor.
   '/overflow-hidden': page(`<div style="width:3000px">${filler}</div>`, '<style>html,body{overflow-x:hidden}</style>'),
   '/overflow-real': page(`<div style="width:3000px">${filler}</div>`),
@@ -110,6 +114,12 @@ describe('inspectSite', { timeout: 60_000 }, () => {
   it('reports Menufy ordering from its asset CDN on a self-hosted homepage', async (ctx) => {
     if (!browser) return ctx.skip()
     const result = await inspect('/menufy', ['desktop'])
+    expect(desktopView(result)?.features?.ordering).toBe('Menufy')
+  })
+
+  it('still finds Menufy when a WooCommerce plugin with no store is also loaded', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const result = await inspect('/menufy-woo', ['desktop'])
     expect(desktopView(result)?.features?.ordering).toBe('Menufy')
   })
 
