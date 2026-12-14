@@ -173,3 +173,27 @@ Branch: overnight/2026-11-29/r1-07-t18-places-pricing
 ### Deviations
 
 - The price was unverified overnight (no web access). Checked against Google's pricing and Places SKU pages on 2026-12-01: Text Search Enterprise is $35.00 per 1,000 up to 100,000 a month ($28.00 after), 1,000 free a month, so the figure stands and N4 can use it. Neither page says whether `nextPageToken` pages bill separately; the estimate assumes they do.
+
+## #20 Capture site content per lead for the export
+
+Branch: overnight/2026-12-13/r1-02-t20-lead-site-content
+
+### Decisions
+
+- Capture runs in `scoreCandidate` stage 4, alongside PSI and the visual score, from the static homepage HTML already fetched in stage 3. The about and contact pages are loaded with the same `fetchPage` (plain GET); a page that fails, or loads as a parked or bot-check page, is skipped. No browser, no LLM.
+- A capture error gives `siteContent: null` and never fails the score.
+- Stored per run in `site-content.json` (`{ [placeId]: LeadSiteContent | null }`), written by `RunWriter` next to `inspections.json` and merged on `--resume`. `push-run` reads it if present; older runs send `siteContent: null, hasLogo: null`.
+- `hasLogo` = `Boolean(siteContent.logoUrl)`: a schema.org declared logo, else the inventory's header or logo-named image. `null` when not captured (greenfield, unreachable, failed capture), per the PRD's `boolean | null`.
+- Nav, footer contact, socials, fonts and hours are new deterministic parsers in `packages/extractor/src/site-content.ts`; the extractor's own nav and footer come from the LLM, so only `stripChrome`'s chrome HTML is reused for the footer. Contact-page fields fill gaps the chrome leaves.
+- Colors: `extractCandidateColors` with each page's inline `<style>` text standing in for external CSS (no stylesheet fetches). Primary and secondary are the top two high/medium candidates; omitted when none.
+- Hero: `heroCandidates` top 3; `og:image` only when that is empty.
+
+### Interfaces
+
+- `@modernizer/schema`: `leadSiteContentSchema` (refined to the 32KB cap), `fitSiteContent(content, maxBytes?)`, `siteContentBytes`, `socialLinkSchema`, `LEAD_SITE_CONTENT_LIMITS`; types `LeadSiteContent`, `SocialLink`. `leadSchema` gained `hasLogo: boolean | null` and `siteContent: LeadSiteContent | null` (still version 1).
+- `@modernizer/extractor`: `buildSiteContent({ home, about?, contact? }, capturedAt?)`, `captureSiteContent(home, fetchPage, capturedAt?)`, `findSubpageUrls(home)`; types `SitePage`, `SiteContentPages`, `SitePageFetcher`.
+- `scripts/discover-candidates.ts`: `ScoredCandidate.siteContent`, `ScoringOptions.captureContent`, `ExistingRun.siteContent`, `SITE_CONTENT_FILE`, `siteContentFileSchema`. `@modernizer/scripts` now depends on `@modernizer/extractor`.
+
+### Deviations
+
+- Not done: `push-run` uploading the screenshot to `/api/discovery/runs/:id/assets` as WebP. The endpoint's request and response shape isn't defined in the PRD, and WebP needs a new image dependency (none in the repo). `screenshotUrl` stays null. Logo and hero were never uploaded, so nothing to remove there.
