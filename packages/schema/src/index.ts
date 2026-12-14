@@ -134,6 +134,15 @@ export type {
   SearchArea,
 } from './discovery-run-export.js'
 
+export {
+  LEAD_SITE_CONTENT_LIMITS,
+  fitSiteContent,
+  leadSiteContentSchema,
+  siteContentBytes,
+  socialLinkSchema,
+} from './lead-site-content.js'
+export type { LeadSiteContent, SocialLink } from './lead-site-content.js'
+
 export { VERTICAL_IDS } from './vertical.js'
 export { verticalIdSchema } from './validation.js'
 export type { VerticalId } from './vertical.js'

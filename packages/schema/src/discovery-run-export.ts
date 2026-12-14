@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { detectedProjectFeatureSchema } from './inspection.js'
+import { leadSiteContentSchema } from './lead-site-content.js'
 
 // The payload `pnpm push-run` sends to c0d3ster's /api/discovery/runs, per docs/prd/lead-map.md
 // "Export payload". c0d3ster validates it again with a vendored copy, so keep changes additive
@@ -69,6 +70,10 @@ export const leadSchema = z.object({
   platform: z.array(z.string()),
   detectedFeatures: z.array(detectedProjectFeatureSchema),
   screenshotUrl: z.string().nullable(),
+  // A logo was found on the site; null when the site wasn't captured
+  hasLogo: z.boolean().nullable(),
+  // null for leads with no site, and for scored leads whose content wasn't captured
+  siteContent: leadSiteContentSchema.nullable(),
 })
 
 export const runCoverageSchema = z.object({
