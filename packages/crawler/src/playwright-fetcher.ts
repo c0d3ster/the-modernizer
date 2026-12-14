@@ -111,6 +111,30 @@ export const playwrightFetch = async (
   }
 }
 
+/**
+ * Renders a page and waits for `readySelector` to appear, for content a script draws after load
+ * (an ordering vendor's menu). Null when the page fails to load or the element never shows up.
+ */
+export const playwrightRenderUntil = async (
+  url: string,
+  options: { headless: boolean; readySelector: string; timeoutMs?: number }
+): Promise<PlaywrightFetchResult | null> => {
+  const b = await getBrowser(options.headless)
+  const page = await b.newPage()
+  try {
+    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    // Attached, not visible: a custom element can be in the page before it has any size
+    await page.waitForSelector(options.readySelector, { state: 'attached', timeout: options.timeoutMs ?? 30000 })
+    // Let the rest of the list finish rendering after the first item appears
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined)
+    return { html: await page.content(), statusCode: response?.status() ?? 200, finalUrl: page.url() }
+  } catch {
+    return null
+  } finally {
+    await page.close()
+  }
+}
+
 // Lead discovery's second try for a homepage the plain fetch couldn't get: some hosts drop or
 // refuse any client that doesn't look like a browser. Always headless (it runs inside a scoring
 // batch), in new headless mode. Reports failures like discoveryFetch, so the caller can tell a

@@ -117,6 +117,7 @@ program.action(async (url: string | undefined, opts: {
       maxPages,
       maxDepth: parseInt(opts.maxDepth, 10),
       ...(opts.headless ? { playwrightHeadless: true } : {}),
+      ...(opts.orderingVendor && { orderingVendor: opts.orderingVendor }),
       onPageCrawled: (result, total) => {
         process.stdout.write(`\r  Crawled ${total} / ${maxPages}: ${result.title || result.url}`.padEnd(80))
       },
