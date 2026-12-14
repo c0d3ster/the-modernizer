@@ -39,9 +39,9 @@ const runGenerators = async (schema: SiteSchema, opts: GenerateOptions, log: (ms
     await generateSite(schema, join(outDir, 'local'))
     log(`[2/3] Claude API generator: ${schema.siteName} (${schema.pages.length} pages)`)
     await generateWithClaude(schema, join(outDir, 'claude'), opts.verbose)
-    log(`[3/3] Lovable (opening browser)...`)
-    generateLovable(schema, opts.verbose)
-    log(`\nDone! Local: ${show(join(outDir, 'local'))}  Claude: ${show(join(outDir, 'claude'))}  Lovable: check your browser`)
+    log(`[3/3] Lovable...`)
+    await generateLovable(schema, opts.verbose)
+    log(`\nDone! Local: ${show(join(outDir, 'local'))}  Claude: ${show(join(outDir, 'claude'))}  Lovable: see above`)
     log(`  cd ${show(join(outDir, 'local'))} && npm install && npm run dev`)
     return
   }
@@ -58,8 +58,7 @@ const runGenerators = async (schema: SiteSchema, opts: GenerateOptions, log: (ms
     log(`  cd ${show(opts.output ?? outDir)} && npm install && npm run dev`)
     return
   }
-  log(`Generating site via Lovable...`)
-  generateLovable(schema, opts.verbose)
+  await generateLovable(schema, opts.verbose)
 }
 
 const program = new Command()
@@ -81,7 +80,7 @@ program
   .option('--from-run <dir>', 'discovery run folder: takes the lead\'s URL, business type and ordering vendor from it instead of re-deriving them (flags still win)')
   .option('--place-id <id>', 'with --from-run: which lead, when the run has more than one and no URL is given')
   .option('--compare', 'run all three generators from one extraction: <output>/schema.json, <output>/local, <output>/claude, then Lovable', false)
-  .option('--lovable', 'generate via Lovable browser (default when no generator flag is set)', false)
+  .option('--lovable', 'generate via Lovable, through Claude Code\'s Lovable MCP server (default when no generator flag is set)', false)
   .option('--claude', 'generate via Claude API (requires ANTHROPIC_API_KEY in .env)', false)
   .option('--local', 'generate a local Next.js project using the deterministic template generator', false)
   .option('--verbose', 'detailed logging', false)

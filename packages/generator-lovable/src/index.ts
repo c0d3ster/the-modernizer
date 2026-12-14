@@ -3,6 +3,8 @@ import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MenuBlock, SiteSchema } from '@modernizer/schema'
+import { createLovableProject } from './claude-session.js'
+import type { LovableProject } from './claude-session.js'
 
 const LOVABLE_BUILD_URL = 'https://lovable.dev/'
 const PROMPT_LIMIT = 50_000
@@ -73,7 +75,12 @@ Requirements:
 - shadcn/ui components where appropriate`
 }
 
-export const generateLovable = (schema: SiteSchema, verbose = false): void => {
+/**
+ * Creates the Lovable project through a Claude Code session using the Lovable MCP server, and returns
+ * its links. If that fails (no Claude Code, no Lovable server, Lovable error), it falls back to opening
+ * Lovable in the browser with the prompt, and returns null.
+ */
+export const generateLovable = async (schema: SiteSchema, verbose = false): Promise<LovableProject | null> => {
   const prompt = buildLovablePrompt(schema)
 
   if (verbose) {
@@ -84,9 +91,21 @@ export const generateLovable = (schema: SiteSchema, verbose = false): void => {
     throw new Error(`Prompt too long (${prompt.length} chars). Use --max-pages to crawl fewer pages.`)
   }
 
-  const url = `${LOVABLE_BUILD_URL}?autosubmit=true#prompt=${encodeURIComponent(prompt)}`
+  process.stdout.write(`\nCreating the Lovable project through Claude Code...\n`)
+  try {
+    const project = await createLovableProject(prompt, verbose)
+    process.stdout.write(`  Project: ${project.projectId}\n`)
+    if (project.editorUrl) process.stdout.write(`  Editor:  ${project.editorUrl}\n`)
+    if (project.previewUrl) process.stdout.write(`  Preview: ${project.previewUrl} (live once the build finishes)\n`)
+    return project
+  } catch (err) {
+    process.stderr.write(`  Couldn't create it through Claude Code (${err instanceof Error ? err.message : String(err)}); opening Lovable in the browser instead.\n`)
+  }
 
-  process.stdout.write(`\nOpening Lovable in your browser...\n`)
+  const url = `${LOVABLE_BUILD_URL}?autosubmit=true#prompt=${encodeURIComponent(prompt)}`
   process.stdout.write(`Log in if prompted — the project will build automatically.\n\n`)
   openBrowser(url)
+  return null
 }
+
+export type { LovableProject } from './claude-session.js'
