@@ -154,19 +154,18 @@ describe('routeStage2', () => {
     expect(routeStage2(records)).toEqual({ continuing: [], greenfield: [], filteredCount: 1 })
   })
 
-  it('keeps has-website results at the review count boundaries', () => {
+  it('keeps has-website results at the minimum review count', () => {
     const records: RawPlaceResultWithVertical[] = [
       { ...base, placeId: 'p3', name: 'Min Boundary Co', reviewCount: 5 },
-      { ...base, placeId: 'p4', name: 'Max Boundary Co', reviewCount: 500 },
     ]
-    expect(routeStage2(records).continuing).toHaveLength(2)
+    expect(routeStage2(records).continuing).toHaveLength(1)
   })
 
-  it('drops has-website results above the maximum review count', () => {
+  it('keeps has-website results with a high review count', () => {
     const records: RawPlaceResultWithVertical[] = [
-      { ...base, placeId: 'p5', name: 'Too Big Co', reviewCount: 501 },
+      { ...base, placeId: 'p5', name: 'Busy Cafe Co', reviewCount: 769 },
     ]
-    expect(routeStage2(records)).toEqual({ continuing: [], greenfield: [], filteredCount: 1 })
+    expect(routeStage2(records)).toEqual({ continuing: records, greenfield: [], filteredCount: 0 })
   })
 
   it('drops known chains even with a qualifying review count', () => {
