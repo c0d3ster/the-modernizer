@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as cheerio from 'cheerio'
 import { describe, expect, it } from 'vitest'
-import { menuBlockSchema } from '@modernizer/schema'
+import { PageArchetype, menuBlockSchema } from '@modernizer/schema'
 import type { CrawlResult } from '@modernizer/schema'
 
-import { extractMenu } from './menu-extractor.js'
+import { extractMenu, withMenu, withoutMenuMarkup } from './menu-extractor.js'
 
 // Hand-written copy of the markup Menufy renders, trimmed to what the extractor reads
 const card = (attrs: string, shownPrice: string, description = ''): string => `
@@ -117,5 +117,35 @@ describe.skipIf(!existsSync(FIXTURE))('extractMenu (17 Hands fixture)', () => {
     const extracted = new Map(menu!.categories.flatMap((c) => c.items).map((i) => [i.name, i.price]))
     expect(shown.length).toBeGreaterThan(70)
     for (const { name, price } of shown) expect(extracted.get(name!), name).toBe(price)
+  })
+})
+
+describe('menu pages', () => {
+  const MENU = { type: 'menu' as const, categories: [{ name: 'Coffee', items: [{ name: 'Latte', price: '$4.50' }] }] }
+  const ABOUT = { type: 'text_section' as const, heading: 'Visit us', body: 'Open daily 7 to 3.' }
+
+  it('resolves relative and protocol-relative item images against the page', () => {
+    const html = `<new-menufy-category><div class="category-name">Coffee</div>
+      <new-menufy-item-card item-name="Latte" item-price="4.5" item-image-url="//static.hungerrush.com/menufy/latte.png"></new-menufy-item-card>
+      <new-menufy-item-card item-name="Mocha" item-price="5" item-image-url="/img/mocha.png"></new-menufy-item-card></new-menufy-category>`
+    const items = extractMenu(html, { vendor: 'Menufy', pageUrl: 'https://17handscoffee.com/order' })?.categories[0]?.items
+    expect(items?.map((i) => i.imageUrl)).toEqual(['https://static.hungerrush.com/menufy/latte.png', 'https://17handscoffee.com/img/mocha.png'])
+  })
+
+  it('removes the menu markup before the rest of the page is classified', () => {
+    const html = withoutMenuMarkup('<main><h2>Visit us</h2><new-menufy-category><b>Coffee</b></new-menufy-category></main>', 'Menufy')
+    expect(html).toContain('Visit us')
+    expect(html).not.toContain('Coffee')
+  })
+
+  it('keeps the page\'s own content and the home page, adding the menu after them', () => {
+    expect(withMenu({ archetype: PageArchetype.Generic, blocks: [ABOUT] }, MENU, false)).toEqual({ archetype: PageArchetype.Generic, blocks: [ABOUT, MENU], menuOnly: false })
+    expect(withMenu({ archetype: PageArchetype.Home, blocks: [] }, MENU, true)).toEqual({ archetype: PageArchetype.Home, blocks: [MENU], menuOnly: false })
+  })
+
+  it('turns a page with nothing but the menu into a "Menu" page', () => {
+    const page = withMenu({ archetype: PageArchetype.Generic, blocks: [] }, MENU, false)
+    expect(page.menuOnly).toBe(true)
+    expect(page.blocks).toEqual([{ type: 'hero', heading: 'Menu', compact: true }, MENU])
   })
 })

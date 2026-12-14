@@ -1,5 +1,5 @@
 import { exec } from 'node:child_process'
-import type { SiteSchema } from '@modernizer/schema'
+import type { MenuBlock, SiteSchema } from '@modernizer/schema'
 
 const LOVABLE_BUILD_URL = 'https://lovable.dev/'
 const PROMPT_LIMIT = 50_000
@@ -9,6 +9,16 @@ const openBrowser = (url: string): void => {
     : process.platform === 'darwin' ? `open "${url}"`
     : `xdg-open "${url}"`
   exec(cmd)
+}
+
+// The menu in full: the original is drawn by the ordering vendor's script, so Lovable can't read it
+const describeMenu = ({ categories, orderUrl }: MenuBlock): string => {
+  const button = orderUrl ? `"Order online" button linking to ${orderUrl}` : 'no order button (the ordering link is still to come)'
+  const lines = categories.flatMap(({ name, description, items }) => [
+    `      ${name}${description ? ` (${description})` : ''}:`,
+    ...items.map((item) => `        - ${item.name}, ${item.price}${item.description ? `: ${item.description}` : ''}`),
+  ])
+  return [`    - menu, every item and price exactly as listed, ${button}:`, ...lines].join('\n')
 }
 
 export const buildLovablePrompt = (schema: SiteSchema): string => {
@@ -22,7 +32,7 @@ export const buildLovablePrompt = (schema: SiteSchema): string => {
 
   const pageDescriptions = pages.map(p => {
     const blockSummary = p.blocks
-      .map(b => `    - ${b.type}${('heading' in b && b.heading) ? `: "${b.heading}"` : ''}`)
+      .map(b => (b.type === 'menu' ? describeMenu(b) : `    - ${b.type}${('heading' in b && b.heading) ? `: "${b.heading}"` : ''}`))
       .join('\n')
     return `  ${p.title} (${p.archetype}):\n${blockSummary}`
   }).join('\n\n')

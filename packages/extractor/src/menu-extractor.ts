@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio'
-import type { MenuBlock } from '@modernizer/schema'
+import { PageArchetype } from '@modernizer/schema'
+import type { ContentBlock, MenuBlock } from '@modernizer/schema'
 
 type MenuCategory = MenuBlock['categories'][number]
 type MenuItem = MenuCategory['items'][number]
@@ -9,6 +10,18 @@ export interface MenuExtractOptions {
   vendor: string
   /** Order button target. The vendor's own page isn't used: it often lives on the client's domain. */
   orderUrl?: string
+  /** The page's URL, to resolve relative and protocol-relative image URLs */
+  pageUrl?: string
+}
+
+const absoluteUrl = (src: string | undefined, pageUrl: string | undefined): string | undefined => {
+  if (!src) return undefined
+  try {
+    const url = pageUrl ? new URL(src, pageUrl) : new URL(src)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : undefined
+  } catch {
+    return undefined
+  }
 }
 
 const clean = (value: string | undefined): string | undefined => value?.replace(/\s+/g, ' ').trim() || undefined
@@ -23,7 +36,7 @@ const menufyPrice = (price: string | undefined, upgrades: boolean, shown: string
 
 // Reads the browser-rendered Menufy menu (`<new-menufy-category>` / `<new-menufy-item-card>`).
 // Static HTML has none of it: Menufy fills the page from its API after load.
-const menufyCategories = (rawHtml: string): MenuCategory[] => {
+const menufyCategories = (rawHtml: string, pageUrl?: string): MenuCategory[] => {
   const $ = cheerio.load(rawHtml)
   return $('new-menufy-category').toArray().flatMap((categoryEl): MenuCategory[] => {
     const category = $(categoryEl)
@@ -35,7 +48,7 @@ const menufyCategories = (rawHtml: string): MenuCategory[] => {
       const price = menufyPrice(card.attr('item-price'), card.attr('item-price-upgrades') === 'true', clean(card.find('.item-price').first().text()))
       if (!itemName || !price) return []
       const description = clean(card.attr('item-description')) ?? clean(card.find('.item-description').first().text())
-      const imageUrl = clean(card.attr('item-image-url'))
+      const imageUrl = absoluteUrl(clean(card.attr('item-image-url')), pageUrl)
       return [{ name: itemName, price, ...(description && { description }), ...(imageUrl && { imageUrl }) }]
     })
     if (items.length === 0) return []
@@ -45,15 +58,43 @@ const menufyCategories = (rawHtml: string): MenuCategory[] => {
 }
 
 // One deterministic extractor per ordering vendor. Other sources (schema.org Menu, the LLM pass) come later.
-const MENU_EXTRACTORS: Readonly<Record<string, (rawHtml: string) => MenuCategory[]>> = {
+const MENU_EXTRACTORS: Readonly<Record<string, (rawHtml: string, pageUrl?: string) => MenuCategory[]>> = {
   Menufy: menufyCategories,
 }
 
+// Each vendor's menu markup, removed before the page's other content is classified so the menu
+// isn't classified a second time as generic sections
+const MENU_MARKUP: Readonly<Record<string, string>> = {
+  Menufy: 'new-menufy-category, new-menufy-item-card',
+}
+
+/** The page's HTML without the vendor's menu markup (unchanged for a vendor with no extractor). */
+export const withoutMenuMarkup = (html: string, vendor: string): string => {
+  const selector = MENU_MARKUP[vendor]
+  if (!selector) return html
+  const $ = cheerio.load(html)
+  $(selector).remove()
+  return $.html()
+}
+
+/**
+ * A page that carries a vendor menu: its own classified blocks with the menu after them. Only a
+ * page with nothing else on it (not the home page) becomes a plain "Menu" page.
+ */
+export const withMenu = (
+  classified: { archetype: PageArchetype; blocks: ContentBlock[] },
+  menu: MenuBlock,
+  isHome: boolean
+): { archetype: PageArchetype; blocks: ContentBlock[]; menuOnly: boolean } => {
+  if (isHome || classified.blocks.length > 0) return { ...classified, blocks: [...classified.blocks, menu], menuOnly: false }
+  return { archetype: PageArchetype.Generic, blocks: [{ type: 'hero', heading: 'Menu', compact: true }, menu], menuOnly: true }
+}
+
 /** A menu block from a page's rendered HTML, or null when the vendor has no extractor or the page has no menu. */
-export const extractMenu = (rawHtml: string, { vendor, orderUrl }: MenuExtractOptions): MenuBlock | null => {
+export const extractMenu = (rawHtml: string, { vendor, orderUrl, pageUrl }: MenuExtractOptions): MenuBlock | null => {
   const extractor = MENU_EXTRACTORS[vendor]
   if (!extractor) return null
-  const categories = extractor(rawHtml)
+  const categories = extractor(rawHtml, pageUrl)
   if (categories.length === 0) return null
   return { type: 'menu', ...(orderUrl && { orderUrl }), categories }
 }
