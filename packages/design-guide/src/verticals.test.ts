@@ -79,3 +79,31 @@ describe('profiles', () => {
     expect(text).not.toContain('Hard square boxes')
   })
 })
+
+describe('design direction for a resolved main action', () => {
+  const restaurant = VERTICAL_PROFILES.restaurant
+  const cafe = VERTICAL_PROFILES.cafe
+
+  it('names the resolved action in the hero, home sections and goals, not the profile default', () => {
+    const text = designDirection(restaurant, 'See the menu')
+    expect(text).toContain('Main action everywhere: "See the menu"')
+    expect(text).toContain('Closing call to action: "See the menu"')
+    expect(text).toContain('and one "See the menu" button')
+    expect(text).not.toMatch(/reservation or order|Reserve or order|Make a reservation/)
+  })
+
+  it('drops every action line when the site has no main action', () => {
+    for (const profile of [restaurant, cafe]) {
+      const text = designDirection(profile, null)
+      expect(text).toContain('No main action button')
+      expect(text).not.toContain('{')
+      expect(text).not.toMatch(/Closing call to action|One main action button|The main action button|and one ".*" button/)
+      expect(text).not.toMatch(/order button|reservation button|Order online/)
+    }
+  })
+
+  it('keeps the default label when none is given', () => {
+    expect(designDirection(restaurant)).toContain('Closing call to action: "Make a reservation"')
+  })
+})
+
