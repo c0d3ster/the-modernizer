@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PageArchetype, type NavItem, type PageSchema } from '@modernizer/schema'
-import { pageMenuLabel, reconcileNav, withHomeLink } from './nav-reconciliation.js'
+import { homeRoutePath, pageMenuLabel, reconcileNav, sharedTitleParts, withHomeLink } from './nav-reconciliation.js'
 
 const ROOT_URL = 'https://example.com/'
 
@@ -153,27 +153,59 @@ describe('pageMenuLabel', () => {
   })
 })
 
+describe('pageMenuLabel slug fallback', () => {
+  it('drops the extension and splits on non-alphanumerics', () => {
+    expect(pageMenuLabel('Acme', '/Contact.html', 'Acme')).toBe('Contact')
+    expect(pageMenuLabel('Acme', '/About_us.html', 'Acme')).toBe('About Us')
+  })
+
+  it('drops title parts that several pages share', () => {
+    const pages = [
+      page('/whitening', 'Winchester VA Dentist | Teeth Whitening | Smile Dental'),
+      page('/implants', 'Winchester VA Dentist | Implants | Smile Dental'),
+    ]
+    const shared = sharedTitleParts(pages)
+    expect(pageMenuLabel(pages[0]!.title, '/whitening', 'Smile Dental', shared)).toBe('Teeth Whitening')
+    expect(pageMenuLabel(pages[1]!.title, '/implants', 'Smile Dental', shared)).toBe('Implants')
+  })
+})
+
+describe('reconcileNav orphan labels', () => {
+  it('labels same-titled orphans by their slugs', () => {
+    const pages = [page('/', 'Home'), page('/a/one', 'Dentist | Smile'), page('/b/two.html', 'Dentist | Smile')]
+    const labels = reconcileNav([], pages, ROOT_URL, 'Smile').map((i) => i.label)
+    expect(labels).toEqual(['One', 'Two'])
+  })
+})
+
+describe('homeRoutePath', () => {
+  it('finds the page at /, the root URL, or the Home archetype', () => {
+    expect(homeRoutePath([page('/', 'Home'), page('/about', 'About')], ROOT_URL)).toBe('/')
+    expect(homeRoutePath([page('/home', 'Home'), page('/about', 'About')], 'https://example.com/home')).toBe('/home')
+    expect(homeRoutePath([{ ...page('/welcome', 'Welcome'), archetype: PageArchetype.Home }], ROOT_URL)).toBe('/welcome')
+    expect(homeRoutePath([page('/about', 'About')], ROOT_URL)).toBeUndefined()
+  })
+})
+
 describe('withHomeLink', () => {
-  it('puts Home first in a short menu', () => {
-    const nav: NavItem[] = [{ label: 'Gallery', url: '/Gallery' }, { label: 'Menu', url: '/order' }]
-    expect(withHomeLink(nav)).toEqual([{ label: 'Home', url: '/' }, ...nav])
+  const nav: NavItem[] = [{ label: 'Gallery', url: '/Gallery' }, { label: 'Menu', url: '/order' }]
+
+  it('puts Home first in a short menu, at the home page route', () => {
+    expect(withHomeLink(nav, '/')).toEqual([{ label: 'Home', url: '/' }, ...nav])
+    expect(withHomeLink(nav, '/home')).toEqual([{ label: 'Home', url: '/home' }, ...nav])
+  })
+
+  it('adds nothing when no page is home, or the menu already links there', () => {
+    const atHome: NavItem[] = [{ label: 'Start', url: '/home' }, { label: 'Menu', url: '/menu' }]
+    expect(withHomeLink(nav, undefined)).toEqual(nav)
+    expect(withHomeLink(atHome, '/home')).toEqual(atHome)
   })
 
   it('leaves a menu alone when it already links home or is long enough', () => {
     const withHome: NavItem[] = [{ label: 'Home', url: '/' }, { label: 'Menu', url: '/menu' }]
     const long: NavItem[] = ['/a', '/b', '/c', '/d'].map((url) => ({ label: url, url }))
-    expect(withHomeLink(withHome)).toEqual(withHome)
-    expect(withHomeLink(long)).toEqual(long)
-    expect(withHomeLink([])).toEqual([])
-  })
-})
-
-describe('reconcileNav labels for unlinked pages', () => {
-  it('names an added page without the business name', () => {
-    const pages = [page('/', 'Home - 17 HANDS COFFEE'), page('/Gallery', 'Gallery - 17 HANDS COFFEE'), page('/order', 'Menu')]
-    expect(reconcileNav([], pages, ROOT_URL, '17 Hands Coffee')).toEqual([
-      { label: 'Gallery', url: '/Gallery' },
-      { label: 'Menu', url: '/order' },
-    ])
+    expect(withHomeLink(withHome, '/')).toEqual(withHome)
+    expect(withHomeLink(long, '/')).toEqual(long)
+    expect(withHomeLink([], '/')).toEqual([])
   })
 })

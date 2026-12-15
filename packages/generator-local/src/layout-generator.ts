@@ -2,6 +2,7 @@ import type { SiteSchema, NavItem } from '@modernizer/schema'
 import { unwrapWaybackUrl } from './wayback-utils.js'
 import { fontSetup, generateMetadataExport } from '@modernizer/generator-config'
 import type { SiteStyle } from './site-style.js'
+import { homeRoutePath } from './home-page.js'
 
 const toRelative = (url: string, baseUrl: string): string | null => {
   if (!url || url === '#') return null
@@ -119,12 +120,24 @@ const fitLabel = (label: string): string => {
  * dropped, and a title still too long for a menu gives way to the page's URL slug.
  */
 export const navLabelFor = (title: string, path: string, siteName: string): string => {
-  const name = siteName.toLowerCase()
-  const parts = title.split(TITLE_SEPARATOR).map((t) => t.trim()).filter((t) => t && !t.toLowerCase().includes(name) && !name.includes(t.toLowerCase()))
-  const fromTitle = parts[0] ?? ''
+  const fromTitle = withoutBusinessName(title, siteName)
   if (fromTitle && fromTitle.length <= NAV_LABEL_MAX) return fromTitle
   return labelFromPath(path) || fitLabel(fromTitle)
 }
+
+/** The title's first part that isn't the business name ("" when every part names it). */
+const withoutBusinessName = (title: string, siteName: string): string => {
+  const name = siteName.toLowerCase()
+  const parts = title.split(TITLE_SEPARATOR).map((t) => t.trim()).filter((t) => t && !t.toLowerCase().includes(name) && !name.includes(t.toLowerCase()))
+  return parts[0] ?? ''
+}
+
+/**
+ * A page's own heading from its title: only the business name is stripped, so "How to Prepare Your
+ * Dog for Surgery" stays whole. The URL slug is the fallback when the title is only the name.
+ */
+export const headingFor = (title: string, path: string, siteName: string): string =>
+  withoutBusinessName(title, siteName) || labelFromPath(path) || title
 
 /** Words most labels start or end with ("Winchester ... Attorney") say nothing in a menu. */
 const dropSharedEdgeWords = (labels: readonly string[]): string[] => {
@@ -176,12 +189,13 @@ const HOME_LINK_BELOW = 4
 /**
  * Puts a Home link first when the built menu is short. buildNav drops home links because the logo
  * covers them, which is right for a big menu; a two- or three-link menu without Home looks like a
- * fragment.
+ * fragment. `homeRoute` is where the home page really lives ("/" or e.g. "/home"); a site with no
+ * home page gets no link, and a menu already linking to that route is left alone.
  */
-export const withHomeLink = (nav: NavItem[]): NavItem[] => {
-  if (nav.length === 0 || nav.length >= HOME_LINK_BELOW) return nav
-  if (nav.some((item) => item.url === '/')) return nav
-  return [{ label: 'Home', url: '/' }, ...nav]
+export const withHomeLink = (nav: NavItem[], homeRoute: string | undefined): NavItem[] => {
+  if (!homeRoute || nav.length === 0 || nav.length >= HOME_LINK_BELOW) return nav
+  if (nav.some((item) => item.url === homeRoute)) return nav
+  return [{ label: 'Home', url: homeRoute }, ...nav]
 }
 
 // Characters of menu text that fit beside the logo and buttons at small-laptop width (1366px)
@@ -227,7 +241,7 @@ export const generateLayout = (schema: SiteSchema, style?: SiteStyle): string =>
       }
     })
   )
-  const builtNav = withHomeLink(buildNav(navSource(schema), rootUrl, pagePathnames, navMaxItems))
+  const builtNav = withHomeLink(buildNav(navSource(schema), rootUrl, pagePathnames, navMaxItems), homeRoutePath(pages, rootUrl))
   const navLiteral = JSON.stringify(builtNav, null, 2)
 
   const footerProps: string[] = []

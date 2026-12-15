@@ -12,14 +12,40 @@ interface MenuCategoryNavProps {
   categories: MenuCategoryLink[]
 }
 
+// Desktop wraps the pills onto at most this many lines; more than that scrolls sideways instead
+const MAX_DESKTOP_LINES = 2
+
+/** How many lines `widths` (pill widths) fill when packed left to right into `available` pixels. */
+export const linesNeeded = (widths: readonly number[], available: number, gap: number): number => {
+  let lines = widths.length ? 1 : 0
+  let used = 0
+  for (const width of widths) {
+    if (used > 0 && used + gap + width > available) {
+      lines += 1
+      used = width
+      continue
+    }
+    used += (used > 0 ? gap : 0) + width
+  }
+  return lines
+}
+
 /**
- * Sticky category links for a menu: two centered lines at most on desktop, a sideways-scrolling
- * row on phones, and the category in view highlighted as the page scrolls.
+ * The scroll position a section is parked at once reached (its scroll margin, e.g. under the sticky
+ * header and this bar), at least as far down as the bar's bottom, plus a little slack. A section
+ * at or above that line is the current one.
+ */
+export const currentLine = (navBottom: number, scrollMargin: number): number => Math.max(navBottom + 24, scrollMargin + 2)
+
+/**
+ * Sticky category links for a menu: two centered lines at most on desktop (a sideways-scrolling
+ * row when they would need more), a sideways-scrolling row on phones, and the category in view highlighted as the page scrolls.
  */
 export const MenuCategoryNav = ({ categories }: MenuCategoryNavProps): React.ReactElement => {
   const [activeId, setActiveId] = React.useState(categories[0]?.id ?? '')
   const navRef = React.useRef<HTMLElement>(null)
   const rowRef = React.useRef<HTMLUListElement>(null)
+  const [scrolls, setScrolls] = React.useState(false)
 
   React.useEffect(() => {
     const onScroll = (): void => {
@@ -30,8 +56,10 @@ export const MenuCategoryNav = ({ categories }: MenuCategoryNavProps): React.Rea
         return
       }
       const current = categories.reduce<string>((found, { id }) => {
-        const top = document.getElementById(id)?.getBoundingClientRect().top ?? Infinity
-        return top <= navBottom + 24 ? id : found
+        const section = document.getElementById(id)
+        if (!section) return found
+        const line = currentLine(navBottom, parseFloat(getComputedStyle(section).scrollMarginTop) || 0)
+        return section.getBoundingClientRect().top <= line ? id : found
       }, categories[0]?.id ?? '')
       setActiveId(current)
     }
@@ -44,7 +72,23 @@ export const MenuCategoryNav = ({ categories }: MenuCategoryNavProps): React.Rea
     }
   }, [categories])
 
-  // On phones the row scrolls sideways: keep the active pill in view without moving the page
+  // Wrapped pills may fill two lines on desktop; a menu with more categories scrolls sideways instead
+  React.useEffect(() => {
+    const measure = (): void => {
+      const row = rowRef.current
+      if (!row) return
+      const style = getComputedStyle(row)
+      const available = row.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+      const widths = Array.from(row.querySelectorAll<HTMLElement>('[data-id]'), (pill) => pill.offsetWidth)
+      setScrolls(linesNeeded(widths, available, parseFloat(style.columnGap) || 8) > MAX_DESKTOP_LINES)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    void document.fonts.ready.then(measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [categories])
+
+  // When the row scrolls sideways: keep the active pill in view without moving the page
   React.useEffect(() => {
     const row = rowRef.current
     const pill = row?.querySelector<HTMLElement>(`[data-id="${activeId}"]`)
@@ -59,7 +103,13 @@ export const MenuCategoryNav = ({ categories }: MenuCategoryNavProps): React.Rea
       className="sticky top-16 z-10 -mx-4 mb-8 border-b border-border bg-background/95 backdrop-blur sm:-mx-6 lg:top-20 lg:-mx-8"
     >
       <div className="relative">
-        <ul ref={rowRef} className="flex gap-2 overflow-x-auto px-4 py-3 [scrollbar-width:none] sm:px-6 lg:flex-wrap lg:justify-center lg:overflow-visible lg:px-8 [&::-webkit-scrollbar]:hidden">
+        <ul
+          ref={rowRef}
+          className={cn(
+            'flex gap-2 overflow-x-auto px-4 py-3 [scrollbar-width:none] sm:px-6 lg:px-8 [&::-webkit-scrollbar]:hidden',
+            !scrolls && 'lg:flex-wrap lg:justify-center lg:overflow-visible'
+          )}
+        >
           {categories.map(({ id, label }) => {
             const active = id === activeId
             return (
@@ -81,7 +131,7 @@ export const MenuCategoryNav = ({ categories }: MenuCategoryNavProps): React.Rea
           })}
         </ul>
         {/* Edge fade: the row scrolls on small screens */}
-        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background to-transparent lg:hidden" />
+        <div aria-hidden="true" className={cn('pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background to-transparent', !scrolls && 'lg:hidden')} />
       </div>
     </nav>
   )

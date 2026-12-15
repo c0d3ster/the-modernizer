@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { PageArchetype } from '@modernizer/schema'
 import type { SiteImage, SiteSchema } from '@modernizer/schema'
 
+import { HERO_LEAD_MAX_CHARS, shortenHeroLeads } from './hero-lead.js'
 import { synthesizeGallery, synthesizeHero, synthesizePageHeaders } from './hero-synthesizer.js'
 
 const rootUrl = 'https://example.com/'
@@ -92,5 +93,74 @@ describe('synthesizePageHeaders on a menu page', () => {
     const [, page] = synthesizePageHeaders(site({ pages: [...site().pages, menuPage] })).pages
     expect(page?.blocks.map((b) => b.type)).toEqual(['hero', 'menu'])
     expect(page?.blocks[0]).toMatchObject({ subheading: 'Open daily 7:00 AM - 4:00 PM.' })
+  })
+})
+
+describe('home detection', () => {
+  const homeAt = (url: string, siteRoot: string): SiteSchema =>
+    site({
+      rootUrl: siteRoot,
+      pages: [
+        { url, title: 'Home', archetype: PageArchetype.Home, blocks: [{ type: 'text_section', body: 'Welcome' }] },
+        { url: `${siteRoot.replace(/\/home$/, '')}/about`, title: 'About', archetype: PageArchetype.About, blocks: [{ type: 'text_section', body: 'Us' }] },
+      ],
+    })
+
+  it('does not compact the hero of a home page that the root redirects to', () => {
+    const schema = homeAt('https://example.com/home', 'https://example.com/home')
+    const [home, about] = synthesizePageHeaders(schema).pages
+    expect(home?.blocks[0]?.type).toBe('text_section')
+    expect(about?.blocks[0]).toMatchObject({ type: 'hero', compact: true })
+    expect(synthesizeHero(schema).pages[0]?.blocks[0]).toMatchObject({ type: 'hero', heading: 'Acme' })
+  })
+
+  it('finds a Wayback home page', () => {
+    const wayback = 'https://web.archive.org/web/20200101000000/https://example.com/'
+    const schema = homeAt(wayback, wayback)
+    expect(synthesizePageHeaders(schema).pages[0]?.blocks[0]?.type).toBe('text_section')
+  })
+
+  it('finds a home page by archetype when no URL matches', () => {
+    const schema = homeAt('https://example.com/welcome', 'https://example.com/')
+    expect(synthesizePageHeaders(schema).pages[0]?.blocks[0]?.type).toBe('text_section')
+  })
+})
+
+describe('page headings', () => {
+  it('keeps a long page title whole', () => {
+    const inner = { url: `${rootUrl}blog/post-12.html`, title: 'How to Prepare Your Dog for Surgery', archetype: PageArchetype.Generic, blocks: [] }
+    const [, page] = synthesizePageHeaders(site({ pages: [...site().pages, inner] })).pages
+    expect(page?.blocks[0]).toMatchObject({ heading: 'How to Prepare Your Dog for Surgery' })
+  })
+})
+
+describe('menu page note folding', () => {
+  const withNote = (note: { heading?: string; body: string }): SiteSchema['pages'][number] => ({
+    url: `${rootUrl}order`,
+    title: 'Menu',
+    archetype: PageArchetype.Generic,
+    blocks: [
+      { type: 'hero', heading: 'Menu', compact: true },
+      { type: 'text_section', ...note },
+      { type: 'menu', categories: [{ name: 'Coffee', items: [{ name: 'Latte', price: '$5' }] }] },
+    ],
+  })
+  const fold = (note: { heading?: string; body: string }): SiteSchema['pages'][number] | undefined =>
+    synthesizePageHeaders(site({ pages: [...site().pages, withNote(note)] })).pages[1]
+
+  it('keeps a note about something else as its own section', () => {
+    const page = fold({ heading: 'Catering', body: 'We cater events of any size.' })
+    expect(page?.blocks.map((b) => b.type)).toEqual(['hero', 'text_section', 'menu'])
+  })
+
+  it('keeps the heading when it folds an hours note', () => {
+    expect(fold({ heading: 'Hours', body: 'Daily 7 to 4.' })?.blocks[0]).toMatchObject({ subheading: 'Hours: Daily 7 to 4.' })
+  })
+
+  it('folds up to the hero lead limit, so no stray section is split off', () => {
+    const body = 'x'.repeat(HERO_LEAD_MAX_CHARS)
+    const page = shortenHeroLeads(synthesizePageHeaders(site({ pages: [...site().pages, withNote({ body })] }))).pages[1]
+    expect(page?.blocks.map((b) => b.type)).toEqual(['hero', 'menu'])
+    expect(fold({ body: 'x'.repeat(HERO_LEAD_MAX_CHARS + 1) })?.blocks.map((b) => b.type)).toEqual(['hero', 'text_section', 'menu'])
   })
 })
