@@ -19,3 +19,7 @@ export const shortCategoryLabel = (name: string): string => {
   const label = kept.join(' ').replace(/[,;:]$/, '')
   return label || name
 }
+
+/** Index-prefixed so two categories with the same name still get their own anchor. */
+export const menuCategoryId = (name: string, index: number): string =>
+  `menu-${index + 1}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`

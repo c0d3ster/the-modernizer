@@ -45,3 +45,10 @@ describe('generateGlobalsCss contrast', () => {
     expect(contrastRatio(themeValue(css, 'primary'), '#ebe8e1')).toBeGreaterThanOrEqual(TEXT_CONTRAST)
   })
 })
+
+describe('highlight color', () => {
+  it("uses the brand's second color when it stands out, and a neutral otherwise", () => {
+    expect(generateGlobalsCss({ primary: '#b23c0b', secondary: '#cc9541' })).toContain('--color-highlight: #cc9541;')
+    expect(generateGlobalsCss({ primary: '#b23c0b', secondary: '#b5400f' })).toContain('--color-highlight: #e8e5e0;')
+  })
+})

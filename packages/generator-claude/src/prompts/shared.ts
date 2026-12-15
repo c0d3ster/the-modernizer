@@ -3,11 +3,12 @@ import { designDirection, profileFor, verticalOf } from '@modernizer/design-guid
 import { relativizeNavItems } from '../route-utils.js'
 import { homeRoutePath, reconcileNav, withHomeLink } from '../nav-reconciliation.js'
 import { siteContact } from '../site-contact.js'
+import { mainActionOf } from '../main-action.js'
 
 export const formatColorInfo = (brandColors: BrandColors): string =>
   [
     brandColors.primary && `primary: ${brandColors.primary}`,
-    brandColors.secondary && `secondary: ${brandColors.secondary}`,
+    brandColors.secondary && `second brand color: ${brandColors.secondary}`,
     brandColors.background && `background: ${brandColors.background}`,
     brandColors.text && `text foreground: ${brandColors.text}`,
   ].filter(Boolean).join(', ') || 'not specified — choose tastefully'
@@ -26,7 +27,10 @@ export const PROVIDED_PRIMITIVES = `These files are generated deterministically 
 - package.json, next.config.ts, tsconfig.json, postcss.config.mjs
 - src/app/layout.tsx (fonts, metadata and share tags, Navbar + <main> + Footer) and src/app/icon.svg (favicon)
 - src/app/globals.css — defines the full shadcn CSS variable theme (\`--color-primary\`, \`--color-card\`, \`--color-border\`, etc.) mapped from the site's brand colors, plus \`@layer base\` rules. It also sets the neutrals and corner radii for this business type, \`font-sans\` (body) and \`font-heading\` (h1-h3 use it automatically) from the next/font variables \`--font-body\` and \`--font-display\`, and \`--radius-button\` used by the Button primitive. Use Tailwind classes like \`bg-primary\`, \`text-primary-foreground\`, \`bg-card\`, \`border\`, \`bg-muted\`, \`text-muted-foreground\`, \`bg-accent\` throughout for consistent theming — do not invent your own color variables or write a competing global CSS reset.
+- \`bg-secondary\` and \`bg-muted\` are LIGHT neutrals here, not the brand's second color. Pair every surface with its own text token (\`bg-secondary\` with \`text-secondary-foreground\`); for a dark section or footer use \`bg-foreground text-background\`. Never put \`text-background\` on a light surface.
 - src/lib/utils.ts (cn helper)
+- src/components/site/eyebrow.tsx — \`import { Eyebrow } from '@/components/site/eyebrow'\`; the one label style used above headings, on light sections and colored bands alike. Takes only children; do not restyle it
+- src/components/site/menu-category-nav.tsx — \`import { MenuCategoryNav } from '@/components/site/menu-category-nav'\`; sticky category links for a menu page
 - src/components/ui/button.tsx, badge.tsx, card.tsx, accordion.tsx, avatar.tsx, separator.tsx (shadcn primitives, with \`asChild\`/Slot support where applicable) — import them from \`@/components/ui/<name>\`, do not redeclare them
 Assume \`class-variance-authority\`, \`clsx\`, \`tailwind-merge\`, \`lucide-react\`, and the \`@radix-ui/*\` packages are already installed.`
 
@@ -35,15 +39,24 @@ const PROMPT_PHOTOS = 12
 // Many small businesses' best brand asset is an illustrated emblem that the old site showed big
 // over its hero photo; shrinking it to a 44px header mark throws that away.
 export const LOGO_HERO_RULE =
-  'If the logo is an emblem or illustrated mark (not just a line of text), also feature it large in the home hero: on desktop in its own column beside the headline and actions (about max-w-md), stacked above them on phones. Then lighten the hero photo with a light wash (e.g. a `from-background/95 via-background/85 to-background/60` gradient) and use dark text, so a dark or brand-colored logo stays legible. On a brand-colored or dark surface such as the footer, set the logo on a solid light badge (e.g. a `bg-background` circle with a soft ring and shadow) so its colors never blend into the background.'
+  'If the logo is an emblem or illustrated mark (not just a line of text), also feature it large in the home hero: on desktop in its own column beside the headline and actions (about max-w-md), stacked above them on phones. Then lighten the hero photo with a light wash (e.g. a `from-background/95 via-background/85 to-background/60` gradient) and use dark text, so a dark or brand-colored logo stays legible. On a brand-colored or dark surface such as the footer, set the logo on a solid light badge (e.g. a `bg-background` circle with a soft ring and shadow) so its colors never blend into the background. A logo that already sits on its own solid disc or badge needs no second one around it.'
+
+// Below this a logo looks soft when featured large; small businesses often only have a social avatar
+const LARGE_LOGO_MIN_WIDTH = 400
+
+const logoFeatureRule = (width: number | undefined): string =>
+  width !== undefined && width < LARGE_LOGO_MIN_WIDTH
+    ? `The logo file is only ${width}px wide: never show it wider than ${width}px anywhere, or it turns blurry. ${LOGO_HERO_RULE.replace('(about max-w-md)', `(at most ${width}px wide)`)}`
+    : LOGO_HERO_RULE
 
 /** The logo and the site's own photos, so the new site shows the real business instead of stock or nothing. */
 export const formatImages = (schema: SiteSchema): string => {
-  const logoAlt = schema.images?.find((i) => i.url === schema.logoUrl)?.alt
+  const logo = schema.images?.find((i) => i.url === schema.logoUrl)
+  const logoAlt = logo?.alt
   const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.url !== schema.heroImageUrl).slice(0, PROMPT_PHOTOS)
   const lines = [
     schema.logoUrl
-      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${LOGO_HERO_RULE}`
+      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${logoFeatureRule(logo?.width)}`
       : '- Logo: none found. Set the site name as a text wordmark in the heading font.',
     schema.heroImageUrl && `- Home hero photo (already chosen as the best of the site's photos): ${schema.heroImageUrl}`,
     photos.length > 0 &&
@@ -74,7 +87,7 @@ export const buildSiteContextBlock = (schema: SiteSchema, designSystemSpec?: str
   // a crawled page with no nav entry is unreachable). Reconcile before handing nav to Claude
   // so the generated Navbar never links to a route that doesn't exist.
   const localNav = withHomeLink(reconcileNav(relativizeNavItems(nav, rootUrl), pages, rootUrl, siteName), homeRoutePath(pages, rootUrl))
-  const direction = designDirection(profileFor(verticalOf(schema)))
+  const direction = designDirection(profileFor(verticalOf(schema)), mainActionOf(schema)?.text ?? null)
 
   return `## Site
 - Name: ${siteName}

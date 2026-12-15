@@ -1,8 +1,9 @@
 import type { SiteSchema } from '@modernizer/schema'
 import { profileFor, verticalOf } from '@modernizer/design-guide'
-import type { VerticalProfile } from '@modernizer/design-guide'
+import type { SiteAction, VerticalProfile } from '@modernizer/design-guide'
 import type { PromptParts } from '../llm-client.js'
 import { siteContact } from '../site-contact.js'
+import { mainActionOf } from '../main-action.js'
 import { DESIGN_SYSTEM_FILE_PATH } from '../design-system.js'
 import { buildSiteContextBlock } from './shared.js'
 
@@ -15,9 +16,13 @@ import { buildSiteContextBlock } from './shared.js'
  * This call decides those conventions once and writes them to DESIGN_SYSTEM_FILE_PATH, which
  * index.ts extracts (see design-system.ts) and threads into every page prompt.
  */
-const headerInstructions = (profile: VerticalProfile, phone: string | undefined): string =>
-  `One sticky, full-width header bar (never a second utility bar above it). At most 6 top-level links visible on laptop screens; put the rest in a "More" dropdown so the menu never wraps to a second line. Show the links from the lg breakpoint up and a menu button below it; keep every label on one line (\`whitespace-nowrap\`), shortening long labels if needed. Include the main action button "${profile.primaryAction.label}", linked to the page that fulfils it (or the contact page)` +
-  (profile.headerPhone && phone ? `, and the phone number ${phone} as a tap-to-call (\`tel:\`) button; on phones, show a call icon button beside the menu button.` : '.')
+const headerInstructions = (profile: VerticalProfile, phone: string | undefined, action: SiteAction | null): string =>
+  `One sticky, full-width header bar (never a second utility bar above it), with an inner row exactly \`h-16 lg:h-20\` tall (other sticky bars line up under it). At most 6 top-level links visible on laptop screens; put the rest in a "More" dropdown so the menu never wraps to a second line. Show the links from the lg breakpoint up and a menu button below it; keep every label on one line (\`whitespace-nowrap\`), shortening long labels if needed.` +
+  // A call action and the header phone would be the same button twice
+  (action && !(profile.headerPhone && action.url.startsWith('tel:'))
+    ? ` Include the main action button "${action.text}", linked to ${action.url}.`
+    : '') +
+  (profile.headerPhone && phone ? ` Include the phone number ${phone} as a tap-to-call (\`tel:\`) button; on phones, show a call icon button beside the menu button.` : '')
 
 export const buildShellPrompt = (schema: SiteSchema): PromptParts => {
   const profile = profileFor(verticalOf(schema))
@@ -29,9 +34,9 @@ export const buildShellPrompt = (schema: SiteSchema): PromptParts => {
 src/app/layout.tsx is already written: it loads the fonts, sets the page metadata and renders \`<Navbar />\`, then \`<main>\` around the page, then \`<Footer />\`. Do NOT generate it. Navbar and Footer must each be the file's default export and take no props (all content is inlined from the site details above).
 
 Generate exactly these three outputs:
-- src/components/layout/Navbar.tsx — ${headerInstructions(profile, siteContact(schema).phone)} It must stay fully visible at all times, including on page load before any scroll or hover — do NOT hide, fade, or rely on a hover/focus state to reveal the nav links or their container; a subtle shadow appearing on scroll is fine, but the links themselves are always visible. Use the Navigation above (already local route paths — use \`next/link\`), with a mobile menu. Render every Navigation link, in order, including Home: never drop a link because the main action button goes to the same page (a "Menu" link and an "Order online" button can both point at the menu page). Mark the current page's link (\`usePathname\` from \`next/navigation\`, \`aria-current="page"\`, brand color plus an underline).
+- src/components/layout/Navbar.tsx — ${headerInstructions(profile, siteContact(schema).phone, mainActionOf(schema))} It must stay fully visible at all times, including on page load before any scroll or hover — do NOT hide, fade, or rely on a hover/focus state to reveal the nav links or their container; a subtle shadow appearing on scroll is fine, but the links themselves are always visible. Use the Navigation above (already local route paths — use \`next/link\`), with a mobile menu. Render every Navigation link, in order, including Home: never drop a link because the main action button goes to the same page (a "Menu" link and an "Order online" button can both point at the menu page). Mark the current page's link (\`usePathname\` from \`next/navigation\`, \`aria-current="page"\`, brand color plus an underline).
   If any nav item has children (a dropdown submenu), the trigger and its dropdown panel must share one continuous hoverable region with NO gap between them — do not offset the panel from the trigger with an outer margin (e.g. \`mt-2\` on the panel itself), since that creates a dead zone the cursor crosses while covering nothing, firing \`onMouseLeave\` and closing the menu before the user reaches the submenu items. Instead keep the panel flush against the trigger (\`top-full\`, no margin) and add any visual spacing as padding *inside* the panel (e.g. \`pt-2\` on its inner content), so the hoverable hit-box has zero gap.
-- src/components/layout/Footer.tsx — footer using the site info and contact details above. Its links mirror the navbar's (same labels and order). Show only facts given above: if the hours are not listed, leave the hours line out rather than writing a vague one like "hours vary"; link social icons only to profile URLs given above, never to a network's home page.
+- src/components/layout/Footer.tsx — footer using the site info and contact details above. Its links mirror the navbar's (same labels and order). Give it a dark surface with light text (\`bg-foreground text-background\`) or a light one with dark text, at full strength: never light text on a light surface. Show only facts given above: if the hours are not listed, leave the hours line out rather than writing a vague one like "hours vary"; link social icons only to profile URLs given above, never to a network's home page.
 - ${DESIGN_SYSTEM_FILE_PATH} — NOT part of the Next.js app (do not import it from anywhere, do not use App Router file conventions for it) — a single JSON object (no markdown, no code fences, no prose outside the object) recording the exact visual conventions you used above, as literal Tailwind utility class strings a different engineer could copy verbatim into unrelated files and get a matching look. It must have exactly this shape, every key required:
   \`\`\`
   {
@@ -52,7 +57,7 @@ Generate exactly these three outputs:
       "secondary": string            // shadcn Button variant/size for secondary CTAs
     },
     "heroTreatment": string,        // home hero: background style (image overlay direction/opacity, or solid/gradient), text alignment, min-height
-    "pageHeader": string,           // the compact title band every inner page opens with: background, padding (about py-10 sm:py-12), eyebrow, h1 and subtitle classes
+    "pageHeader": string,           // the compact title band every inner page opens with: background, padding (about py-10 sm:py-12), h1, divider and subtitle classes
     "iconPresentation": string,     // container shape/size/background if icons are boxed, or bare sizing if not
     "hoverTransition": string,      // hover/transition convention used throughout, e.g. "transition-colors duration-200"
     "gridLayouts": string,          // column counts + gap classes for 2/3/4-column grids

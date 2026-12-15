@@ -1,6 +1,6 @@
 import type { SiteSchema, ContentBlock, BrandColors } from '@modernizer/schema'
 import type { SiteTheme } from '@modernizer/design-guide'
-import { ensureContrast, readableOn } from './contrast.js'
+import { contrastRatio, ensureContrast, readableOn } from './contrast.js'
 
 /**
  * Walks all blocks across all pages and collects unique external image hostnames.
@@ -222,7 +222,13 @@ export interface Palette {
   card: string
   border: string
   accent: string
+  /** The brand's second color, for small labels; a neutral when the brand has none that stands out */
+  highlight: string
+  highlightForeground: string
 }
+
+// Enough difference for a small filled label to be seen on the page and on a primary-colored band
+const HIGHLIGHT_CONTRAST = 1.8
 
 /** The site's theme colors, with text pairs guaranteed readable (shared by globals.css and the favicon). */
 export const resolvePalette = (brandColors: BrandColors, theme?: SiteTheme): Palette => {
@@ -236,7 +242,12 @@ export const resolvePalette = (brandColors: BrandColors, theme?: SiteTheme): Pal
   const primary = ensureContrast(sanitizeThemeColor(brandColors.primary, '#2563eb'), [background, card, muted])
   // Text on primary fills. The site's body text color is only a candidate, never assumed to fit.
   const primaryForeground = readableOn(primary, ['#ffffff', ...(brandColors.text ? [sanitizeThemeColor(brandColors.text, foreground)] : []), foreground])
+  const highlight = [brandColors.secondary, brandColors.accent].find(
+    (c): c is string => c !== undefined && [primary, background].every((surface) => (contrastRatio(c, surface) ?? 0) >= HIGHLIGHT_CONTRAST)
+  )
   return {
+    highlight: highlight ?? muted,
+    highlightForeground: highlight ? readableOn(highlight, [foreground, '#ffffff', '#000000']) : primary,
     primary,
     primaryForeground,
     background,
@@ -250,7 +261,7 @@ export const resolvePalette = (brandColors: BrandColors, theme?: SiteTheme): Pal
 }
 
 export const generateGlobalsCss = (brandColors: BrandColors, theme?: SiteTheme): string => {
-  const { primary, primaryForeground, background, foreground, muted, mutedForeground, card, border, accent } = resolvePalette(brandColors, theme)
+  const { primary, primaryForeground, background, foreground, muted, mutedForeground, card, border, accent, highlight, highlightForeground } = resolvePalette(brandColors, theme)
   const cardRadius = sanitizeLength(theme?.cardRadius, '0.75rem')
   const buttonRadius = sanitizeLength(theme?.buttonRadius, '0.375rem')
   const headingTransform = theme?.headingTransform ?? 'none'
@@ -294,6 +305,9 @@ export const generateGlobalsCss = (brandColors: BrandColors, theme?: SiteTheme):
 
   --color-accent: ${accent};
   --color-accent-foreground: ${foreground};
+
+  --color-highlight: ${highlight};
+  --color-highlight-foreground: ${highlightForeground};
 
   --color-destructive: #ef4444;
   --color-destructive-foreground: #ffffff;

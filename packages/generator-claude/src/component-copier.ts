@@ -9,6 +9,13 @@ const UI_SRC = join(dirname(fileURLToPath(import.meta.url)), '../../ui/src')
 // (e.g. Button's asChild -> Slot wiring) instead of re-deriving them from scratch on every run.
 const SHADCN_FILES = ['button.tsx', 'badge.tsx', 'card.tsx', 'accordion.tsx', 'avatar.tsx', 'separator.tsx']
 
+// Parts every page must share exactly. Pages are separate Claude calls, so left to the model each
+// one restyled its labels, and the category bar's scroll logic came out broken.
+const SITE_FILES = [
+  { from: 'blocks/Eyebrow.tsx', to: 'src/components/site/eyebrow.tsx' },
+  { from: 'blocks/MenuCategoryNav.tsx', to: 'src/components/site/menu-category-nav.tsx' },
+]
+
 export interface CopiedFile {
   path: string
   content: string
@@ -24,7 +31,11 @@ export const copyDeterministicComponents = async (): Promise<CopiedFile[]> => {
     })
   )
 
+  const siteFiles = await Promise.all(
+    SITE_FILES.map(async ({ from, to }) => ({ path: to, content: rewriteCnImport(await readFile(join(UI_SRC, from), 'utf8')) }))
+  )
+
   const cnHelper = await readFile(join(UI_SRC, 'lib/cn.ts'), 'utf8')
 
-  return [...shadcnFiles, { path: 'src/lib/utils.ts', content: cnHelper }]
+  return [...shadcnFiles, ...siteFiles, { path: 'src/lib/utils.ts', content: cnHelper }]
 }
