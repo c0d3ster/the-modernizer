@@ -113,8 +113,8 @@ describe('lessons from a restaurant with no website', () => {
     siteName: 'Ember Tacos',
     vertical: 'restaurant',
     brandColors: { primary: '#b23c0b', secondary: '#cc9541' },
-    logoUrl: 'https://example.com/logo.png',
-    images: [{ url: 'https://example.com/logo.png', kind: 'logo', width: 152, height: 152, pageUrl: 'https://example.com/', order: 0 }],
+    logoUrl: 'https://example.com/logo-152x152.png',
+    images: [{ url: 'https://example.com/logo-152x152.png', kind: 'logo', width: 152, height: 152, pageUrl: 'https://example.com/', order: 0 }],
     pages: withPage('/menu', 'Menu'),
   })
 
@@ -130,5 +130,77 @@ describe('lessons from a restaurant with no website', () => {
 
   it('says the secondary surface is light', () => {
     expect(buildShellPrompt(schema).cached).toContain('LIGHT neutrals')
+  })
+})
+
+describe('home and menu page rules', () => {
+  const menuBlock = {
+    type: 'menu' as const,
+    categories: [
+      { name: '6 Inch Subs', items: [{ name: 'Italian', price: '$8' }] },
+      { name: '12 Inch Subs', items: [{ name: 'Italian', price: '$14' }] },
+    ],
+  }
+  const pageOf = (url: string, archetype: PageArchetype, blocks: SiteSchema['pages'][number]['blocks'] = []): SiteSchema['pages'][number] => ({ url, title: url, archetype, blocks })
+
+  it('gives a menu page padding for the category bar that bleeds past its container', () => {
+    const menuPage = pageOf('https://example.com/menu', PageArchetype.Generic, [menuBlock])
+    const task = buildPagePrompt(site({ pages: [pageOf('https://example.com/', PageArchetype.Home), menuPage] }), menuPage, '').task
+    expect(task).toContain('px-4 sm:px-6 lg:px-8')
+    expect(task).toContain('scroll sideways')
+  })
+
+  it('keeps full names for categories that shorten to the same label', () => {
+    const menuPage = pageOf('https://example.com/menu', PageArchetype.Generic, [menuBlock])
+    const task = buildPagePrompt(site({ pages: [pageOf('https://example.com/', PageArchetype.Home), menuPage] }), menuPage, '').task
+    expect(task).toContain('"label":"6 Inch Subs"')
+    expect(task).toContain('"label":"12 Inch Subs"')
+  })
+
+  it('does not hand a home page that holds the menu the menu-page rules', () => {
+    const home = pageOf('https://example.com/', PageArchetype.Home, [menuBlock])
+    const { task } = buildPagePrompt(site({ pages: [home] }), home, '')
+    expect(task).not.toContain('sticky category bar')
+    expect(task).toContain('also holds the full menu')
+    expect(task).toContain('"id":"menu-1-6-inch-subs"')
+  })
+
+  it('treats the page at the root URL\'s own route as the home page', () => {
+    const home = pageOf('https://example.com/home', PageArchetype.Home)
+    const { task } = buildPagePrompt(site({ rootUrl: 'https://example.com/home', pages: [home, pageOf('https://example.com/about', PageArchetype.About)] }), home, '')
+    expect(task).not.toContain('compact, styled title band')
+    expect(task).toContain('Order the home page sections')
+  })
+
+  it('treats the Home archetype as home when no page is at the root route', () => {
+    const home = pageOf('https://example.com/welcome', PageArchetype.Home)
+    const { task } = buildPagePrompt(site({ pages: [home] }), home, '')
+    expect(task).not.toContain('compact, styled title band')
+  })
+
+  it('orders a cafe home with its menu favorites and any other vertical by its own profile', () => {
+    const dentist = site({ siteName: 'Valley Family Dentistry' })
+    const dentistHome = dentist.pages[0]
+    if (!dentistHome) throw new Error('fixture has no page')
+    const dentalTask = buildPagePrompt(dentist, dentistHome, '').task
+    expect(dentalTask).toContain('as "Home page, in this order" in the Design Direction says')
+    expect(dentalTask).toContain('Never place two photo-only grids')
+    expect(dentalTask).not.toContain('what the business offers')
+    const cafe = site({ siteName: 'Bean Cafe', vertical: 'cafe' })
+    const cafeHome = cafe.pages[0]
+    if (!cafeHome) throw new Error('fixture has no page')
+    expect(buildPagePrompt(cafe, cafeHome, '').task).toContain('what the business offers')
+  })
+
+  it('caps a logo only at the file\'s own width, never for a vector or a display size', () => {
+    const logo = (url: string, width: number): SiteSchema => site({ logoUrl: url, images: [{ url, kind: 'logo', width, height: width, pageUrl: 'https://example.com/', order: 0 }] })
+    expect(buildShellPrompt(logo('https://example.com/logo-152x152.png', 152)).cached).toContain('never show it wider than 152px')
+    expect(buildShellPrompt(logo('https://example.com/logo.png', 152)).cached).not.toContain('never show it wider')
+    expect(buildShellPrompt(logo('https://example.com/logo-152x152.svg', 152)).cached).not.toContain('never show it wider')
+  })
+
+  it('links the main action to an external booking page in the nav', () => {
+    const schema = site({ siteName: 'Antica Trattoria', vertical: 'restaurant', nav: [{ label: 'Reserve', url: 'https://www.opentable.com/r/antica' }] })
+    expect(buildShellPrompt(schema).task).toContain('linked to https://www.opentable.com/r/antica')
   })
 })

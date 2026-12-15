@@ -62,7 +62,9 @@ describe('generateSite with a menu page', () => {
     expect(await read('next.config.ts')).toContain('static.hungerrush.com')
   })
 
-  it('points the cafe\'s main action at the menu page', async () => {
-    expect(await read('src/app/layout.tsx')).toContain('ctaUrl={"/order"}')
+  it('points the cafe\'s main action at the known ordering link, not the menu page', async () => {
+    const layout = await read('src/app/layout.tsx')
+    expect(layout).toContain('ctaUrl={"https://order.example.net/harbor-cafe"}')
+    expect(layout).toContain('ctaText={"Order online"}')
   })
 })
