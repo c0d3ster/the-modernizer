@@ -1,6 +1,6 @@
 import type { SiteSchema, ContentBlock, BrandColors } from '@modernizer/schema'
 import type { SiteTheme } from '@modernizer/design-guide'
-import { contrastRatio, ensureContrast, readableOn } from './contrast.js'
+import { blend, contrastRatio, ensureContrast, readableOn, TEXT_CONTRAST } from './contrast.js'
 
 /**
  * Walks all blocks across all pages and collects unique external image hostnames.
@@ -234,9 +234,18 @@ const HIGHLIGHT_CONTRAST = 1.8
 export const resolvePalette = (brandColors: BrandColors, theme?: SiteTheme): Palette => {
   // A site's own background wins; otherwise the vertical's neutral, then the warm default
   const background = sanitizeThemeColor(brandColors.background, sanitizeThemeColor(theme?.background, DEFAULT_PAGE_BACKGROUND))
-  const foreground = sanitizeThemeColor(theme?.foreground, '#1c1917')
-  const muted = sanitizeThemeColor(theme?.muted, '#e8e5e0')
-  const card = sanitizeThemeColor(theme?.card, '#fffdfb')
+  // The vertical's text color is tuned for its own light page; a site with a dark background needs
+  // light text, and then the light neutrals would sit under it unreadably, so they follow the page.
+  const foreground = readableOn(background, [sanitizeThemeColor(theme?.foreground, '#1c1917'), '#f5f5f4', '#1c1917'])
+  const readsOnForeground = (value: string): boolean => (contrastRatio(foreground, value) ?? TEXT_CONTRAST) >= TEXT_CONTRAST
+  const themeMuted = sanitizeThemeColor(theme?.muted, '#e8e5e0')
+  const themeCard = sanitizeThemeColor(theme?.card, '#fffdfb')
+  const themeAccent = sanitizeThemeColor(theme?.accent, '#ece8e2')
+  const adapted = ![themeMuted, themeCard, themeAccent].every(readsOnForeground)
+  const surface = (value: string, towardForeground: number): string => (readsOnForeground(value) ? value : blend(background, foreground, towardForeground))
+  const muted = surface(themeMuted, 0.12)
+  const card = surface(themeCard, 0.06)
+  const accent = surface(themeAccent, 0.12)
   // Primary doubles as link/heading text (`text-primary`) on every light surface, so a pale brand
   // color (yellow, light blue) is deepened just enough to stay readable; the hue is kept.
   const primary = ensureContrast(sanitizeThemeColor(brandColors.primary, '#2563eb'), [background, card, muted])
@@ -255,8 +264,8 @@ export const resolvePalette = (brandColors: BrandColors, theme?: SiteTheme): Pal
     muted,
     mutedForeground: ensureContrast(sanitizeThemeColor(theme?.mutedForeground, '#57534e'), [background, card, muted]),
     card,
-    border: sanitizeThemeColor(theme?.border, '#e0d9d0'),
-    accent: sanitizeThemeColor(theme?.accent, '#ece8e2'),
+    border: adapted ? blend(background, foreground, 0.2) : sanitizeThemeColor(theme?.border, '#e0d9d0'),
+    accent,
   }
 }
 

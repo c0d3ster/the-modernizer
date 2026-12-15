@@ -47,6 +47,13 @@ const mix = (from: Rgb, to: Rgb, t: number): Rgb => ({
   b: from.b + (to.b - from.b) * t,
 })
 
+/** `from` moved `amount` (0 to 1) of the way toward `to`; the first color when either can't be parsed. */
+export const blend = (from: string, to: string, amount: number): string => {
+  const a = parseHex(from)
+  const b = parseHex(to)
+  return a && b ? toHex(mix(a, b, amount)) : from
+}
+
 /**
  * Darkens (on light surfaces) or lightens (on dark ones) a brand color just enough to clear
  * `min` against every surface, keeping its hue. Returns the color unchanged when it already

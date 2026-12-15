@@ -10,6 +10,6 @@ export {
   resolvePalette,
 } from './config-generator.js'
 export type { Palette } from './config-generator.js'
-export { contrastRatio, ensureContrast, readableOn, TEXT_CONTRAST } from './contrast.js'
+export { blend, contrastRatio, ensureContrast, readableOn, TEXT_CONTRAST } from './contrast.js'
 export { fontSetup, generateIconSvg, generateMetadataExport, monogram, siteOrigin } from './site-shell.js'
 export type { FontSetup } from './site-shell.js'
