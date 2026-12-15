@@ -1,4 +1,4 @@
-import type { BrandColors, NavItem, SiteSchema } from '@modernizer/schema'
+import type { BrandColors, NavItem, SiteImage, SiteSchema } from '@modernizer/schema'
 import { designDirection, profileFor, verticalOf } from '@modernizer/design-guide'
 import { relativizeNavItems } from '../route-utils.js'
 import { homeRoutePath, reconcileNav, withHomeLink } from '../nav-reconciliation.js'
@@ -44,6 +44,18 @@ export const LOGO_HERO_RULE =
 // Below this a logo looks soft when featured large; small businesses often only have a social avatar
 const LARGE_LOGO_MIN_WIDTH = 400
 
+// SiteImage.width is often only the <img width> attribute, the size it was displayed at, not the
+// file's. It is the file's own when the URL encodes it ("w_600", "-600x400.png", "?w=600"), and a
+// vector file has no resolution to run out of.
+export const fileWidthOf = (image: SiteImage | undefined): number | undefined => {
+  if (!image || /\.svg(?:[?#]|$)/i.test(image.url)) return undefined
+  const encoded =
+    /\/w_(\d+),h_\d+/.exec(image.url)?.[1] ??
+    /-(\d{2,5})x\d{2,5}(?:x[\dx]+)?\.(?:jpe?g|png|webp|avif|gif)/i.exec(image.url)?.[1] ??
+    /[?&](?:w|width)=(\d{2,5})\b/i.exec(image.url)?.[1]
+  return encoded ? Number(encoded) : undefined
+}
+
 const logoFeatureRule = (width: number | undefined): string =>
   width !== undefined && width < LARGE_LOGO_MIN_WIDTH
     ? `The logo file is only ${width}px wide: never show it wider than ${width}px anywhere, or it turns blurry. ${LOGO_HERO_RULE.replace('(about max-w-md)', `(at most ${width}px wide)`)}`
@@ -56,7 +68,7 @@ export const formatImages = (schema: SiteSchema): string => {
   const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.url !== schema.heroImageUrl).slice(0, PROMPT_PHOTOS)
   const lines = [
     schema.logoUrl
-      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${logoFeatureRule(logo?.width)}`
+      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${logoFeatureRule(fileWidthOf(logo))}`
       : '- Logo: none found. Set the site name as a text wordmark in the heading font.',
     schema.heroImageUrl && `- Home hero photo (already chosen as the best of the site's photos): ${schema.heroImageUrl}`,
     photos.length > 0 &&

@@ -1,4 +1,4 @@
-import type { NavItem } from '@modernizer/schema'
+import { PageArchetype, type NavItem, type PageSchema, type SiteSchema } from '@modernizer/schema'
 
 const WAYBACK_URL_PATTERN = /^https?:\/\/web\.archive\.org\/web\/\d{1,14}[a-z_]*\/(https?:\/\/.+)$/i
 
@@ -43,3 +43,20 @@ export const relativizeNavItems = (nav: NavItem[], rootUrl: string): NavItem[] =
 
   return nav.map(relativizeOne)
 }
+
+/**
+ * The page that serves as the site's home: the one at "/", else the one at the root URL's own
+ * route (a root that redirects to /home), else the page the extractor typed as Home. A local
+ * stand-in for nav-reconciliation's homeRoutePath (PR 78); merge the two once both land.
+ */
+export const homePageOf = (schema: Pick<SiteSchema, 'rootUrl' | 'pages'>): PageSchema | undefined => {
+  const routeOf = (page: PageSchema): string => urlToRoutePath(page.url, schema.rootUrl)
+  const rootRoute = urlToRoutePath(schema.rootUrl, schema.rootUrl)
+  return (
+    schema.pages.find((p) => routeOf(p) === '/') ??
+    schema.pages.find((p) => routeOf(p) === rootRoute) ??
+    schema.pages.find((p) => p.archetype === PageArchetype.Home)
+  )
+}
+
+export const isHomePage = (schema: Pick<SiteSchema, 'rootUrl' | 'pages'>, page: PageSchema): boolean => homePageOf(schema) === page

@@ -4,7 +4,7 @@ import { Button } from '../shadcn/button'
 import { cn } from '../lib/cn'
 import { skipOptimization } from '../lib/image'
 import { container, section } from '../styles/tokens'
-import { menuCategoryId, shortCategoryLabel } from '../lib/menu-labels'
+import { menuCategoryId, menuCategoryLinks } from '../lib/menu-labels'
 import { MenuCategoryNav } from './MenuCategoryNav'
 
 interface MenuBlockProps {
@@ -64,7 +64,7 @@ export const MenuBlock = ({ block }: MenuBlockProps): React.ReactElement => {
           </div>
         )}
         {categories.length > 1 && (
-          <MenuCategoryNav categories={categories.map((category, i) => ({ id: menuCategoryId(category.name, i), label: shortCategoryLabel(category.name) }))} />
+          <MenuCategoryNav categories={menuCategoryLinks(categories.map((c) => c.name))} />
         )}
         <div className="space-y-12">
           {categories.map((category, i) => (

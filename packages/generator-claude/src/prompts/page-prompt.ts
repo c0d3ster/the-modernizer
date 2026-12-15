@@ -1,7 +1,8 @@
 import type { ContentBlock, MenuBlock, PageSchema, SiteSchema } from '@modernizer/schema'
 import type { PromptParts } from '../llm-client.js'
-import { routePathToFilePath, urlToRoutePath } from '../route-utils.js'
-import { menuCategoryId, shortCategoryLabel } from '@modernizer/ui/menu-labels'
+import { verticalOf } from '@modernizer/design-guide'
+import { isHomePage, routePathToFilePath, urlToRoutePath } from '../route-utils.js'
+import { menuCategoryLinks } from '@modernizer/ui/menu-labels'
 import { mainActionOf } from '../main-action.js'
 import { buildSiteContextBlock } from './shared.js'
 import { menuFavorites, type MenuFavorites } from '../menu-favorites.js'
@@ -13,17 +14,27 @@ export const INNER_PAGE_HEADER_RULE =
 
 // A menu page is a tool: people open it to see items and prices, not to read a header
 export const MENU_PAGE_RULE =
-  'This page holds a menu: get the items on screen right away. Fold hours or ordering notes into the title band as one short line (no separate hours card above the menu). For the sticky category bar use the provided `MenuCategoryNav` (it already handles sticking below the header, highlighting the category in view and phone scrolling; do not write your own). Render it as the first child of the one container div that also holds every category section, so it stays stuck for the whole menu. Give each category section the matching id below plus `scroll-mt-36 lg:scroll-mt-48`, show full names in the section headings, and keep the spacing between categories tight. Keep the page itself a server component (no "use client").'
+  'This page holds a menu: get the items on screen right away. Fold hours or ordering notes into the title band as one short line (no separate hours card above the menu). For the sticky category bar use the provided `MenuCategoryNav` (it already handles sticking below the header, highlighting the category in view and phone scrolling; do not write your own). Render it as the first child of the one container div that also holds every category section, so it stays stuck for the whole menu. That container must carry the horizontal padding `px-4 sm:px-6 lg:px-8` itself (for example `max-w-7xl mx-auto px-4 sm:px-6 lg:px-8`), because `MenuCategoryNav` pulls its edges out with negative margins (`-mx-4 sm:-mx-6 lg:-mx-8`): any other padding, or none, makes the page scroll sideways. Give each category section the matching id below plus `scroll-mt-36 lg:scroll-mt-48`, show full names in the section headings, and keep the spacing between categories tight. Keep the page itself a server component (no "use client").'
 
-const formatCategoryLinks = (menu: MenuBlock): string =>
-  `  Pass exactly this to MenuCategoryNav: \`categories={${JSON.stringify(menu.categories.map((c, i) => ({ id: menuCategoryId(c.name, i), label: shortCategoryLabel(c.name) })))}}\``
+// The menu sits on the home page: the hero and the other sections come first, so no sticky bar
+export const HOME_MENU_RULE =
+  'This page also holds the full menu. Keep the hero-first order above, then render the menu as its own section after the hero and about section: every category as a block with the matching id below and its full name as the heading, each item with its name, price, description and photo (when listed), tightly spaced. Do not add a category bar or a separate "See the full menu" button, since the menu is on this page.'
+
+const formatCategoryLinks = (menu: MenuBlock, intro: string): string =>
+  `  ${intro}: \`categories={${JSON.stringify(menuCategoryLinks(menu.categories.map((c) => c.name)))}}\``
 
 const formatFavorites = ({ menuPath, items }: MenuFavorites): string =>
   `## Menu Favorites (real items from the menu at ${menuPath}; feature these on the home page)
 ${items.map((i) => `- ${i.name}, ${i.price}${i.description ? `: ${i.description}` : ''}${i.imageUrl ? ` (photo: ${i.imageUrl})` : ''}`).join('\n')}`
 
-const homeOrderRule = (favorites: MenuFavorites | undefined): string =>
-  `Order the home page sections: hero, a short about section, ${favorites ? `the Menu Favorites above as cards with name, price and photo (where one is listed; do not pair an item with a photo of something else), ending in a secondary "See the full menu" button to ${favorites.menuPath}` : 'what the business offers'}, one photo gallery section, community or testimonials if the content has them, then hours and location, then one closing call-to-action section. Never place two photo-only grids on the page, and do not label unlabeled photos as "menu highlights".`
+const PHOTO_RULE = 'Never place two photo-only grids on the page, and do not label unlabeled photos as "menu highlights".'
+
+// A cafe's or restaurant's home is its menu favorites; every other vertical follows the home page
+// order in its own Design Direction
+const homeOrderRule = (favorites: MenuFavorites | undefined, sellsFood: boolean): string =>
+  sellsFood || favorites
+    ? `Order the home page sections: hero, a short about section, ${favorites ? `the Menu Favorites above as cards with name, price and photo (where one is listed; do not pair an item with a photo of something else), ending in a secondary "See the full menu" button to ${favorites.menuPath}` : 'what the business offers'}, one photo gallery section, community or testimonials if the content has them, then hours and location, then one closing call-to-action section. ${PHOTO_RULE}`
+    : `Order the home page sections as "Home page, in this order" in the Design Direction says, using only what the content provides. ${PHOTO_RULE}`
 
 const serializeBlock = (block: ContentBlock): string => {
   if (block.type === 'generic_section') {
@@ -48,7 +59,8 @@ export const buildPagePrompt = (schema: SiteSchema, page: PageSchema, designSyst
   const { rootUrl } = schema
   const filePath = routePathToFilePath(urlToRoutePath(page.url, rootUrl))
   const blocks = page.blocks.map((b) => `  ${serializeBlock(b)}`).join('\n')
-  const isHome = urlToRoutePath(page.url, rootUrl) === '/'
+  const isHome = isHomePage(schema, page)
+  const sellsFood = ['cafe', 'restaurant'].includes(verticalOf(schema))
   const menu = page.blocks.find((b): b is MenuBlock => b.type === 'menu')
   const favorites = isHome ? menuFavorites(schema) : undefined
   const mainAction = mainActionOf(schema)
@@ -68,8 +80,8 @@ ${favorites ? `\n${formatFavorites(favorites)}\n` : ''}
 ## Additional Notes
 - The root layout (src/app/layout.tsx) already renders the Navbar and Footer around every page and wraps the page in \`<main>\` — do NOT render or import Navbar/Footer here, do NOT use a \`<main>\` element (wrap all of the page's sections in a fragment instead), and do NOT import './globals.css' here
 - If a \`hero\` block has a \`backgroundImageUrl\`, ${isHome ? 'render it as a full-bleed background via `next/image` (`fill` + `object-cover`), not just a color' : 'use it only as the faint texture inside the title band described below'}
-${isHome ? `- ${homeOrderRule(favorites)}` : `- ${INNER_PAGE_HEADER_RULE}`}
-${menu ? `- ${MENU_PAGE_RULE}\n${formatCategoryLinks(menu)}\n` : ''}${mainAction ? `- The header already shows the main action ("${mainAction.text}", linking to ${mainAction.url}). Always use that exact link. On this page use it as a primary button at most twice (${isHome ? 'the hero and the closing call-to-action section' : 'the title band or the closing section'}); never swap in another action the site does not offer (such as reservations)\n` : ''}- Link onward with a secondary button only from a section that previews another page (menu favorites to "See the full menu", a few photos to "See the full gallery"). A page that previews nothing needs no such button; the header already links everywhere
+${isHome ? `- ${homeOrderRule(favorites, sellsFood)}` : `- ${INNER_PAGE_HEADER_RULE}`}
+${menu ? `- ${isHome ? HOME_MENU_RULE : MENU_PAGE_RULE}\n${formatCategoryLinks(menu, isHome ? 'Category ids and names' : 'Pass exactly this to MenuCategoryNav')}\n` : ''}${mainAction ? `- The header already shows the main action ("${mainAction.text}", linking to ${mainAction.url}). Always use that exact link. On this page use it as a primary button at most twice (${isHome ? 'the hero and the closing call-to-action section' : 'the title band or the closing section'}); never swap in another action the site does not offer (such as reservations)\n` : ''}- Link onward with a secondary button only from a section that previews another page (menu favorites to "See the full menu", a few photos to "See the full gallery"). A page that previews nothing needs no such button; the header already links everywhere
 - Put every label above a heading in the provided \`<Eyebrow>\`, never a Badge or your own styled text. Eyebrows name the section ("About us", "Visit us"), never the business name, and never repeat words of the heading under them ("Photos" over "Gallery", not "Gallery" over "Gallery"); leave the eyebrow out if it would add nothing. Rewrite headings that the old site set in ALL CAPS in normal sentence or title case
 - Photos that are already cut out (circular or transparent PNGs) go in without a card frame, ring or border: crop them to a circle with \`rounded-full\` and a soft shadow instead
 
