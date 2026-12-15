@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildNav, navLabelFor, navSource, visibleNavCount, withHomeLink } from './layout-generator.js'
+import { buildNav, headingFor, navLabelFor, navSource, visibleNavCount, withHomeLink } from './layout-generator.js'
 import { PageArchetype } from '@modernizer/schema'
 import type { NavItem, SiteSchema } from '@modernizer/schema'
 
@@ -177,8 +177,33 @@ describe('withHomeLink', () => {
   it('puts Home first in a short menu and leaves longer ones alone', () => {
     const short: NavItem[] = [{ label: 'Gallery', url: '/Gallery' }, { label: 'Menu', url: '/order' }]
     const long: NavItem[] = ['/a', '/b', '/c', '/d'].map((url) => ({ label: url, url }))
-    expect(withHomeLink(short)).toEqual([{ label: 'Home', url: '/' }, ...short])
-    expect(withHomeLink(long)).toEqual(long)
-    expect(withHomeLink([])).toEqual([])
+    expect(withHomeLink(short, '/')).toEqual([{ label: 'Home', url: '/' }, ...short])
+    expect(withHomeLink(long, '/')).toEqual(long)
+    expect(withHomeLink([], '/')).toEqual([])
+  })
+})
+
+describe('withHomeLink at a real home route', () => {
+  const short: NavItem[] = [{ label: 'Gallery', url: '/Gallery' }, { label: 'Menu', url: '/order' }]
+
+  it('links the home page where it lives, and nothing when there is none', () => {
+    expect(withHomeLink(short, '/home')).toEqual([{ label: 'Home', url: '/home' }, ...short])
+    expect(withHomeLink(short, undefined)).toEqual(short)
+  })
+
+  it('treats an existing link to the home route as Home', () => {
+    const atHome: NavItem[] = [{ label: 'Start', url: '/home' }, { label: 'Menu', url: '/order' }]
+    expect(withHomeLink(atHome, '/home')).toEqual(atHome)
+  })
+})
+
+describe('headingFor', () => {
+  it('keeps a long page title whole, dropping only the business name', () => {
+    expect(headingFor('How to Prepare Your Dog for Surgery | Meadow Animal Hospital', '/blog/post-12.html', 'Meadow Animal Hospital')).toBe('How to Prepare Your Dog for Surgery')
+    expect(headingFor('How to Prepare Your Dog for Surgery', '/blog/post-12.html', 'Meadow Animal Hospital')).toBe('How to Prepare Your Dog for Surgery')
+  })
+
+  it('falls back to the slug when the title is only the business name', () => {
+    expect(headingFor('Meadow Animal Hospital', '/frame-repair', 'Meadow Animal Hospital')).toBe('Frame Repair')
   })
 })

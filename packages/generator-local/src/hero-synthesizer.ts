@@ -1,7 +1,9 @@
 import type { SiteSchema, PageSchema, HeroBlock, ImageGalleryBlock } from '@modernizer/schema'
 import { PageArchetype } from '@modernizer/schema'
 import type { SiteAction } from './site-style.js'
-import { navLabelFor } from './layout-generator.js'
+import { headingFor } from './layout-generator.js'
+import { HERO_LEAD_MAX_CHARS } from './hero-lead.js'
+import { findHomeIndex, routePathOf } from './home-page.js'
 
 /**
  * The sample hero image shipped with the generator — copied to public/sample-hero.jpg
@@ -38,26 +40,13 @@ export const synthesizePageHeaders = (schema: SiteSchema): SiteSchema => {
   if (schema.generator?.noHero) return schema
 
   const rootUrl = schema.rootUrl
-  const pathOf = (url: string): string => {
-    try {
-      return new URL(url, rootUrl).pathname.replace(/\/$/, '') || '/'
-    } catch {
-      return url
-    }
-  }
+  const homeIndex = findHomeIndex(schema.pages, rootUrl)
   // A site-wide meta description (often the ordering vendor's) says nothing about this page
   const descriptionCounts = new Map<string, number>()
   for (const p of schema.pages) if (p.metaDescription) descriptionCounts.set(p.metaDescription, (descriptionCounts.get(p.metaDescription) ?? 0) + 1)
   const sharedDescriptions = new Set([...descriptionCounts].filter(([, n]) => n > 1).map(([d]) => d))
-  const pages = schema.pages.map((page) => {
-    const isHome = (() => {
-      try {
-        return (new URL(page.url, rootUrl).pathname.replace(/\/$/, '') || '/') === '/'
-      } catch {
-        return false
-      }
-    })()
-    if (isHome) return page
+  const pages = schema.pages.map((page, index) => {
+    if (index === homeIndex) return page
     const [first, ...rest] = page.blocks
     // An inner page's own hero becomes the compact title band: the visitor picked this page from
     // the menu, so a full-screen photo there only pushes what they came for below the fold
@@ -65,7 +54,7 @@ export const synthesizePageHeaders = (schema: SiteSchema): SiteSchema => {
 
     const header: HeroBlock = {
       type: 'hero',
-      heading: navLabelFor(page.title, pathOf(page.url), schema.siteName),
+      heading: headingFor(page.title, routePathOf(page.url, rootUrl), schema.siteName),
       ...(page.metaDescription && !sharedDescriptions.has(page.metaDescription) ? { subheading: page.metaDescription } : {}),
       compact: true,
     }
@@ -76,19 +65,25 @@ export const synthesizePageHeaders = (schema: SiteSchema): SiteSchema => {
   return { ...schema, pages }
 }
 
-// Longest note (hours, "order ahead for pickup") that still reads as one line under a title
-const MENU_NOTE_MAX_CHARS = 200
+// A note's heading says what it is; only these are the hours or ordering line a title band can carry
+const MENU_NOTE_HEADING = /\b(hours?|open|opening|closed?|order(?:ing)?|pick-?up|delivery|call ahead)\b/i
 
 /**
- * A menu page is a tool: people open it for items and prices. A short note between the title band
- * and the menu (usually the hours) becomes the band's subtitle instead of its own full section.
+ * A menu page is a tool: people open it for items and prices. A short hours or ordering note
+ * between the title band and the menu becomes the band's subtitle instead of its own full section.
+ * A note about something else ("Catering") keeps its section, and a folded heading stays in the
+ * text ("Hours: 7 to 4"), unless the text already says it ("Open daily 7 to 4").
  */
 const foldMenuPageNote = (page: PageSchema): PageSchema => {
   const [hero, note, ...rest] = page.blocks
   if (!page.blocks.some((b) => b.type === 'menu')) return page
   if (hero?.type !== 'hero' || !hero.compact || hero.subheading) return page
-  if (note?.type !== 'text_section' || note.body.length > MENU_NOTE_MAX_CHARS) return page
-  return { ...page, blocks: [{ ...hero, subheading: note.body }, ...rest] }
+  if (note?.type !== 'text_section') return page
+  const heading = note.heading?.trim()
+  if (heading && !MENU_NOTE_HEADING.test(heading)) return page
+  const text = heading && !MENU_NOTE_HEADING.test(note.body) ? `${heading}: ${note.body}` : note.body
+  if (text.length > HERO_LEAD_MAX_CHARS) return page
+  return { ...page, blocks: [{ ...hero, subheading: text }, ...rest] }
 }
 
 /**
@@ -105,13 +100,7 @@ export const synthesizeHero = (schema: SiteSchema, action?: SiteAction | null): 
   if (schema.generator?.noHero) return schema
 
   const rootUrl = schema.rootUrl
-  const homeIndex = schema.pages.findIndex((p) => {
-    try {
-      return (new URL(p.url, rootUrl).pathname.replace(/\/$/, '') || '/') === '/'
-    } catch {
-      return false
-    }
-  })
+  const homeIndex = findHomeIndex(schema.pages, rootUrl)
 
   if (homeIndex === -1) return schema
   const home = schema.pages[homeIndex]!
@@ -179,13 +168,7 @@ const GALLERY_MAX = 6
  * and goes in before the closing call to action or contact block.
  */
 export const synthesizeGallery = (schema: SiteSchema): SiteSchema => {
-  const homeIndex = schema.pages.findIndex((p) => {
-    try {
-      return (new URL(p.url, schema.rootUrl).pathname.replace(/\/$/, '') || '/') === '/'
-    } catch {
-      return false
-    }
-  })
+  const homeIndex = findHomeIndex(schema.pages, schema.rootUrl)
   const home = schema.pages[homeIndex]
   if (!home || home.blocks.some((b) => b.type === 'image_gallery')) return schema
 

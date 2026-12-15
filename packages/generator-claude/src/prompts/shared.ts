@@ -1,7 +1,7 @@
 import type { BrandColors, NavItem, SiteSchema } from '@modernizer/schema'
 import { designDirection, profileFor, verticalOf } from '@modernizer/design-guide'
 import { relativizeNavItems } from '../route-utils.js'
-import { reconcileNav, withHomeLink } from '../nav-reconciliation.js'
+import { homeRoutePath, reconcileNav, withHomeLink } from '../nav-reconciliation.js'
 import { siteContact } from '../site-contact.js'
 
 export const formatColorInfo = (brandColors: BrandColors): string =>
@@ -73,7 +73,7 @@ export const buildSiteContextBlock = (schema: SiteSchema, designSystemSpec?: str
   // independently, and the two can drift out of sync (a nav entry with no crawled page 404s;
   // a crawled page with no nav entry is unreachable). Reconcile before handing nav to Claude
   // so the generated Navbar never links to a route that doesn't exist.
-  const localNav = withHomeLink(reconcileNav(relativizeNavItems(nav, rootUrl), pages, rootUrl, siteName))
+  const localNav = withHomeLink(reconcileNav(relativizeNavItems(nav, rootUrl), pages, rootUrl, siteName), homeRoutePath(pages, rootUrl))
   const direction = designDirection(profileFor(verticalOf(schema)))
 
   return `## Site
