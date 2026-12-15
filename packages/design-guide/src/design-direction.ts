@@ -5,6 +5,14 @@ import type { VerticalProfile } from './verticals.js'
 // choices are left to the vertical's own guidance.
 const GENERATOR_PROBLEM_MIN_POINTS = 6
 
+// A profile line that names the main action follows the action this site can really fulfil
+const withAction = (line: string, action: string | null): string | null => {
+  if (!action) return /\{action\}/.test(line) ? null : line.replace('{heroAction}', '')
+  return line.replaceAll('{action}', `"${action}"`).replace('{heroAction}', `, and one "${action}" button`)
+}
+
+const withActions = (lines: readonly string[], action: string | null): string[] => lines.flatMap((l) => withAction(l, action) ?? [])
+
 const bullets = (items: readonly string[]): string => items.map((i) => `- ${i}`).join('\n')
 
 /**
@@ -24,19 +32,19 @@ ${profile.character}
 ### Look
 - Headings: ${theme.headingFont.family}${theme.headingTransform === 'uppercase' ? ', uppercase' : ''}; body: ${theme.bodyFont.family}. Both are already loaded in the root layout as \`font-heading\` and \`font-sans\`.
 - Neutrals are already set in the theme for this vertical (background ${theme.background}, cards ${theme.card}); the brand color is the primary. ${theme.buttonRadius === '9999px' ? 'Buttons are pill-shaped.' : 'Buttons have small, crisp corners.'}
-- Hero: ${hero.guidance}
+- Hero: ${withAction(hero.guidance, mainAction) ?? ''}
 - Imagery: ${profile.imagery}
 - Tone of the copy: ${profile.tone}
 
 ### Structure
 - ${mainAction ? `Main action everywhere: "${mainAction}"` : 'No main action button: the site has nothing for one to link to'}${profile.headerPhone ? ', with the phone number as a tap-to-call button in the header' : ''}. One header bar, sticky, full width.
 - Home page, in this order:
-${profile.homeSections.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}
+${withActions(profile.homeSections, mainAction).map((s, i) => `  ${i + 1}. ${s}`).join('\n')}
 - Trust signals to surface, only where the content states them (never invent a rating, count or year):
 ${profile.trustSignals.map((s) => `  - ${s}`).join('\n')}
 
 ### What the best sites in this vertical do
-${bullets([...profile.aimFor, ...PATTERN_RULES.map((r) => r.rule)])}
+${bullets([...withActions(profile.aimFor, mainAction), ...PATTERN_RULES.map((r) => r.rule)])}
 
 ### What cost sites the most points (never do these)
 ${bullets([...profile.avoid, ...problems.map((r) => r.rule)])}`

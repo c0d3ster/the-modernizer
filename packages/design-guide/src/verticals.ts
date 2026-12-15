@@ -34,6 +34,9 @@ export type HeroVariant = 'overlay' | 'panel' | 'centered'
 
 export type PrimaryActionKind = 'book' | 'call' | 'schedule' | 'reserve' | 'order' | 'estimate' | 'consult' | 'contact'
 
+// hero.guidance, homeSections and aimFor may hold `{action}` (the resolved main action's label) and
+// `{heroAction}` (a hero clause naming it): designDirection fills them in, or drops them when the site
+// has no main action, so a profile never promises a button the site cannot fulfil.
 export interface VerticalProfile {
   id: VerticalId
   label: string
@@ -168,17 +171,18 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     hero: {
       variant: 'centered',
-      guidance: 'Full-bleed food or dining-room photo (or short video) with a soft dark wash, the name or a short welcome centered, address underneath, and one reservation or order button.',
+      guidance: 'Full-bleed food or dining-room photo (or short video) with a soft dark wash, the name or a short welcome centered, address underneath{heroAction}.',
     },
     primaryAction: { kind: 'reserve', label: 'Make a reservation' },
     headerPhone: false,
-    homeSections: ['A short welcome: the food and the place', 'Menu highlights with photos, linking to the full menu', 'Hours and location', 'Events or private dining', 'Reserve or order'],
+    homeSections: ['A short welcome: the food and the place', 'Menu highlights with photos, linking to the full menu', 'Hours and location', 'Events or private dining', 'Closing call to action: {action}'],
     trustSignals: ['Hours, address and parking right up front', 'Press mentions and awards', 'Reviews'],
     imagery: 'Large, warm, close-up food photography and the real dining room. Never clip-art, paper plates or textured wood backdrops.',
     tone: 'Inviting and specific: name dishes, ingredients and the neighborhood.',
     aimFor: [
       'An elegant display serif on a warm cream background with dark, quiet text.',
-      'A short menu (Menu, Our Story, Visit, Events) and a reservation or order button.',
+      'A short menu (Menu, Our Story, Visit, Events).',
+      'One main action button: {action}.',
       'Hours and address visible without hunting.',
       'For a small place, one page with anchor links instead of thin separate pages.',
     ],
@@ -212,18 +216,19 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     hero: {
       variant: 'overlay',
-      guidance: 'Full-bleed photo of drinks, pastries or the room with a warm dark gradient, a friendly headline and an order button.',
+      guidance: 'Full-bleed photo of drinks, pastries or the room with a warm dark gradient, a friendly headline{heroAction}.',
     },
     primaryAction: { kind: 'order', label: 'Order online' },
     headerPhone: false,
-    homeSections: ['What they serve and what makes them different', 'Menu highlights as rounded photo cards', 'Locations and hours', 'Community and events', 'Order online'],
+    homeSections: ['What they serve and what makes them different', 'Menu highlights as rounded photo cards', 'Locations and hours', 'Community and events', 'Closing call to action: {action}'],
     trustSignals: ['Locally roasted or baked in house', 'Hours and locations', 'Reviews'],
     imagery: 'Real drinks, pastries, the counter and customers, in rounded frames. Playful brand touches (a mascot line drawing, small icons) are welcome.',
     tone: 'Warm, casual and a little witty.',
     aimFor: [
       'Rounded, friendly headings with a warm accent color (amber, mustard or sage).',
       'Linked cards with faded photo backdrops for the main sections.',
-      'Rounded photos and cards, and an order button in the header.',
+      'Rounded photos and cards.',
+      'The main action button in the header: {action}.',
     ],
     avoid: ['Generic stock coffee photos.', 'Hiding hours and location.'],
     learnedFrom: { rated: 2, topRated: 2 },
