@@ -4,6 +4,8 @@ import { Button } from '../shadcn/button'
 import { cn } from '../lib/cn'
 import { skipOptimization } from '../lib/image'
 import { container, section } from '../styles/tokens'
+import { shortCategoryLabel } from '../lib/menu-labels'
+import { MenuCategoryNav } from './MenuCategoryNav'
 
 interface MenuBlockProps {
   block: MenuBlockData
@@ -47,8 +49,8 @@ const MenuItemRow = ({ item, Heading }: { item: MenuItem; Heading: HeadingTag })
 )
 
 /**
- * A restaurant menu: a sticky, swipeable row of category links (anchors, so no client JS),
- * then each category's items. One column on phones, two from tablet up.
+ * A restaurant menu: a sticky bar of category links that highlights the category in view, then
+ * each category's items. One column on phones, two from tablet up.
  */
 export const MenuBlock = ({ block }: MenuBlockProps): React.ReactElement => {
   const { heading, orderUrl, categories } = block
@@ -66,24 +68,11 @@ export const MenuBlock = ({ block }: MenuBlockProps): React.ReactElement => {
           </div>
         )}
         {categories.length > 1 && (
-          <nav aria-label="Menu categories" className="sticky top-16 z-10 -mx-4 mb-8 border-b border-border bg-background/95 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:top-20 lg:-mx-8 lg:px-8">
-            <ul className="flex gap-2 overflow-x-auto py-3 [scrollbar-width:none]">
-              {categories.map((category, i) => (
-                <li key={i} className="shrink-0">
-                  <a
-                    href={`#${categoryId(category.name, i)}`}
-                    className="inline-block rounded-full border border-border px-4 py-1.5 text-sm font-medium transition-colors hover:border-primary hover:text-primary"
-                  >
-                    {category.name}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          <MenuCategoryNav categories={categories.map((category, i) => ({ id: categoryId(category.name, i), label: shortCategoryLabel(category.name) }))} />
         )}
         <div className="space-y-12">
           {categories.map((category, i) => (
-            <div key={i} id={categoryId(category.name, i)} className="scroll-mt-36 lg:scroll-mt-40">
+            <div key={i} id={categoryId(category.name, i)} className="scroll-mt-36 lg:scroll-mt-48">
               <CategoryHeading className="text-2xl font-bold">{category.name}</CategoryHeading>
               {category.description && <p className="mt-2 text-muted-foreground">{category.description}</p>}
               <ul className="mt-4 grid gap-x-10 md:grid-cols-2">

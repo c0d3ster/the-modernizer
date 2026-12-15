@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildNav, navLabelFor, navSource, visibleNavCount } from './layout-generator.js'
+import { buildNav, navLabelFor, navSource, visibleNavCount, withHomeLink } from './layout-generator.js'
 import { PageArchetype } from '@modernizer/schema'
 import type { NavItem, SiteSchema } from '@modernizer/schema'
 
@@ -170,5 +170,15 @@ describe('fallback menu cleanup', () => {
   it('shows only as many links as fit the bar', () => {
     expect(visibleNavCount(['About', 'Services', 'Reviews', 'Contact'])).toBe(4)
     expect(visibleNavCount(['Frame Repair Specialist', 'Auto Body Paint Experts', 'Aluminum Auto Body Repair', 'Windshield And Glass'])).toBe(2)
+  })
+})
+
+describe('withHomeLink', () => {
+  it('puts Home first in a short menu and leaves longer ones alone', () => {
+    const short: NavItem[] = [{ label: 'Gallery', url: '/Gallery' }, { label: 'Menu', url: '/order' }]
+    const long: NavItem[] = ['/a', '/b', '/c', '/d'].map((url) => ({ label: url, url }))
+    expect(withHomeLink(short)).toEqual([{ label: 'Home', url: '/' }, ...short])
+    expect(withHomeLink(long)).toEqual(long)
+    expect(withHomeLink([])).toEqual([])
   })
 })

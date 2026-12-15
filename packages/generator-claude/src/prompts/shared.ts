@@ -1,7 +1,7 @@
 import type { BrandColors, NavItem, SiteSchema } from '@modernizer/schema'
 import { designDirection, profileFor, verticalOf } from '@modernizer/design-guide'
 import { relativizeNavItems } from '../route-utils.js'
-import { reconcileNav } from '../nav-reconciliation.js'
+import { reconcileNav, withHomeLink } from '../nav-reconciliation.js'
 import { siteContact } from '../site-contact.js'
 
 export const formatColorInfo = (brandColors: BrandColors): string =>
@@ -32,12 +32,18 @@ Assume \`class-variance-authority\`, \`clsx\`, \`tailwind-merge\`, \`lucide-reac
 
 const PROMPT_PHOTOS = 12
 
+// Many small businesses' best brand asset is an illustrated emblem that the old site showed big
+// over its hero photo; shrinking it to a 44px header mark throws that away.
+export const LOGO_HERO_RULE =
+  'If the logo is an emblem or illustrated mark (not just a line of text), also feature it large in the home hero: on desktop in its own column beside the headline and actions (about max-w-md), stacked above them on phones. Then lighten the hero photo with a light wash (e.g. a `from-background/95 via-background/85 to-background/60` gradient) and use dark text, so a dark or brand-colored logo stays legible. On a brand-colored or dark surface such as the footer, set the logo on a solid light badge (e.g. a `bg-background` circle with a soft ring and shadow) so its colors never blend into the background.'
+
 /** The logo and the site's own photos, so the new site shows the real business instead of stock or nothing. */
 export const formatImages = (schema: SiteSchema): string => {
+  const logoAlt = schema.images?.find((i) => i.url === schema.logoUrl)?.alt
   const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.url !== schema.heroImageUrl).slice(0, PROMPT_PHOTOS)
   const lines = [
     schema.logoUrl
-      ? `- Logo: ${schema.logoUrl}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it.`
+      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${LOGO_HERO_RULE}`
       : '- Logo: none found. Set the site name as a text wordmark in the heading font.',
     schema.heroImageUrl && `- Home hero photo (already chosen as the best of the site's photos): ${schema.heroImageUrl}`,
     photos.length > 0 &&
@@ -67,7 +73,7 @@ export const buildSiteContextBlock = (schema: SiteSchema, designSystemSpec?: str
   // independently, and the two can drift out of sync (a nav entry with no crawled page 404s;
   // a crawled page with no nav entry is unreachable). Reconcile before handing nav to Claude
   // so the generated Navbar never links to a route that doesn't exist.
-  const localNav = reconcileNav(relativizeNavItems(nav, rootUrl), pages, rootUrl)
+  const localNav = withHomeLink(reconcileNav(relativizeNavItems(nav, rootUrl), pages, rootUrl, siteName))
   const direction = designDirection(profileFor(verticalOf(schema)))
 
   return `## Site

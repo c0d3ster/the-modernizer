@@ -3,6 +3,7 @@
 import * as React from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import type { NavItem } from '@modernizer/schema'
 import { Button } from '../shadcn/button'
 import { cn } from '../lib/cn'
@@ -28,13 +29,25 @@ export const telHref = (phone: string): string => `tel:${phone.replace(/[^\d+]/g
 
 const linkClass = 'whitespace-nowrap text-sm font-medium text-foreground/80 transition-colors hover:text-foreground'
 
+const trimSlash = (path: string): string => path.replace(/\/$/, '') || '/'
+
+/** Whether a nav link points at the page being viewed (or, for a group, one of its pages). */
+export const isCurrentNavItem = (item: NavItem, pathname: string): boolean => {
+  const here = trimSlash(pathname)
+  const matches = (url: string): boolean => url.startsWith('/') && trimSlash(url.split(/[?#]/)[0] ?? url) === here
+  return matches(item.url) || (item.children ?? []).some((c) => matches(c.url))
+}
+
+const activeClass = 'text-primary underline decoration-2 underline-offset-8'
+
 const DesktopItem = ({ item }: { item: NavItem }): React.ReactElement => {
   const children = item.children ?? []
   const linkHref = item.url && item.url !== '#' ? item.url : undefined
+  const current = isCurrentNavItem(item, usePathname() ?? '')
 
   if (!children.length) {
     return (
-      <a href={linkHref ?? '#'} className={linkClass}>
+      <a href={linkHref ?? '#'} aria-current={current ? 'page' : undefined} className={cn(linkClass, current && activeClass)}>
         {item.label}
       </a>
     )
@@ -43,11 +56,11 @@ const DesktopItem = ({ item }: { item: NavItem }): React.ReactElement => {
   return (
     <div className="group relative flex items-center gap-1">
       {linkHref ? (
-        <a href={linkHref} className={linkClass}>
+        <a href={linkHref} className={cn(linkClass, current && activeClass)}>
           {item.label}
         </a>
       ) : (
-        <span className={linkClass}>{item.label}</span>
+        <span className={cn(linkClass, current && activeClass)}>{item.label}</span>
       )}
       <ChevronDown className="h-3.5 w-3.5 text-foreground/60 transition-transform group-hover:rotate-180" aria-hidden />
       {/* Panel sits flush under the trigger (padding, not margin) so the hover area has no gap */}
@@ -68,10 +81,11 @@ const MobileNavItem = ({ item, onClose }: { item: NavItem; onClose: () => void }
   const [expanded, setExpanded] = React.useState(false)
   const children = item.children ?? []
   const linkHref = item.url && item.url !== '#' ? item.url : undefined
+  const current = isCurrentNavItem(item, usePathname() ?? '')
 
   if (!children.length) {
     return (
-      <a href={linkHref ?? '#'} className="py-1 text-base text-foreground" onClick={onClose}>
+      <a href={linkHref ?? '#'} aria-current={current ? 'page' : undefined} className={cn('py-1 text-base', current ? 'font-semibold text-primary' : 'text-foreground')} onClick={onClose}>
         {item.label}
       </a>
     )

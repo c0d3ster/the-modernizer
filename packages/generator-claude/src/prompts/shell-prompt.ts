@@ -29,9 +29,9 @@ export const buildShellPrompt = (schema: SiteSchema): PromptParts => {
 src/app/layout.tsx is already written: it loads the fonts, sets the page metadata and renders \`<Navbar />\`, then \`<main>\` around the page, then \`<Footer />\`. Do NOT generate it. Navbar and Footer must each be the file's default export and take no props (all content is inlined from the site details above).
 
 Generate exactly these three outputs:
-- src/components/layout/Navbar.tsx — ${headerInstructions(profile, siteContact(schema).phone)} It must stay fully visible at all times, including on page load before any scroll or hover — do NOT hide, fade, or rely on a hover/focus state to reveal the nav links or their container; a subtle shadow appearing on scroll is fine, but the links themselves are always visible. Use the Navigation above (already local route paths — use \`next/link\`), with a mobile menu.
+- src/components/layout/Navbar.tsx — ${headerInstructions(profile, siteContact(schema).phone)} It must stay fully visible at all times, including on page load before any scroll or hover — do NOT hide, fade, or rely on a hover/focus state to reveal the nav links or their container; a subtle shadow appearing on scroll is fine, but the links themselves are always visible. Use the Navigation above (already local route paths — use \`next/link\`), with a mobile menu. Render every Navigation link, in order, including Home: never drop a link because the main action button goes to the same page (a "Menu" link and an "Order online" button can both point at the menu page). Mark the current page's link (\`usePathname\` from \`next/navigation\`, \`aria-current="page"\`, brand color plus an underline).
   If any nav item has children (a dropdown submenu), the trigger and its dropdown panel must share one continuous hoverable region with NO gap between them — do not offset the panel from the trigger with an outer margin (e.g. \`mt-2\` on the panel itself), since that creates a dead zone the cursor crosses while covering nothing, firing \`onMouseLeave\` and closing the menu before the user reaches the submenu items. Instead keep the panel flush against the trigger (\`top-full\`, no margin) and add any visual spacing as padding *inside* the panel (e.g. \`pt-2\` on its inner content), so the hoverable hit-box has zero gap.
-- src/components/layout/Footer.tsx — footer using the site info and contact details above
+- src/components/layout/Footer.tsx — footer using the site info and contact details above. Its links mirror the navbar's (same labels and order). Show only facts given above: if the hours are not listed, leave the hours line out rather than writing a vague one like "hours vary"; link social icons only to profile URLs given above, never to a network's home page.
 - ${DESIGN_SYSTEM_FILE_PATH} — NOT part of the Next.js app (do not import it from anywhere, do not use App Router file conventions for it) — a single JSON object (no markdown, no code fences, no prose outside the object) recording the exact visual conventions you used above, as literal Tailwind utility class strings a different engineer could copy verbatim into unrelated files and get a matching look. It must have exactly this shape, every key required:
   \`\`\`
   {
@@ -51,7 +51,8 @@ Generate exactly these three outputs:
       "primary": string,             // shadcn Button variant/size for primary CTAs
       "secondary": string            // shadcn Button variant/size for secondary CTAs
     },
-    "heroTreatment": string,        // background style (image overlay direction/opacity, or solid/gradient), text alignment, min-height
+    "heroTreatment": string,        // home hero: background style (image overlay direction/opacity, or solid/gradient), text alignment, min-height
+    "pageHeader": string,           // the compact title band every inner page opens with: background, padding (about py-10 sm:py-12), eyebrow, h1 and subtitle classes
     "iconPresentation": string,     // container shape/size/background if icons are boxed, or bare sizing if not
     "hoverTransition": string,      // hover/transition convention used throughout, e.g. "transition-colors duration-200"
     "gridLayouts": string,          // column counts + gap classes for 2/3/4-column grids

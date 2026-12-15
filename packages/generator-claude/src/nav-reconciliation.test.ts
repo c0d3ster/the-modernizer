@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PageArchetype, type NavItem, type PageSchema } from '@modernizer/schema'
-import { reconcileNav } from './nav-reconciliation.js'
+import { pageMenuLabel, reconcileNav, withHomeLink } from './nav-reconciliation.js'
 
 const ROOT_URL = 'https://example.com/'
 
@@ -140,5 +140,40 @@ describe('reconcileNav', () => {
     const result = reconcileNav(nav, pages, ROOT_URL)
 
     expect(result).toEqual([])
+  })
+})
+
+describe('pageMenuLabel', () => {
+  it('drops the business name from a page title', () => {
+    expect(pageMenuLabel('Gallery - 17 HANDS COFFEE', '/Gallery', '17 Hands Coffee')).toBe('Gallery')
+  })
+
+  it('falls back to the URL slug when the title is only the business name', () => {
+    expect(pageMenuLabel('17 HANDS COFFEE', '/our-story', '17 Hands Coffee')).toBe('Our Story')
+  })
+})
+
+describe('withHomeLink', () => {
+  it('puts Home first in a short menu', () => {
+    const nav: NavItem[] = [{ label: 'Gallery', url: '/Gallery' }, { label: 'Menu', url: '/order' }]
+    expect(withHomeLink(nav)).toEqual([{ label: 'Home', url: '/' }, ...nav])
+  })
+
+  it('leaves a menu alone when it already links home or is long enough', () => {
+    const withHome: NavItem[] = [{ label: 'Home', url: '/' }, { label: 'Menu', url: '/menu' }]
+    const long: NavItem[] = ['/a', '/b', '/c', '/d'].map((url) => ({ label: url, url }))
+    expect(withHomeLink(withHome)).toEqual(withHome)
+    expect(withHomeLink(long)).toEqual(long)
+    expect(withHomeLink([])).toEqual([])
+  })
+})
+
+describe('reconcileNav labels for unlinked pages', () => {
+  it('names an added page without the business name', () => {
+    const pages = [page('/', 'Home - 17 HANDS COFFEE'), page('/Gallery', 'Gallery - 17 HANDS COFFEE'), page('/order', 'Menu')]
+    expect(reconcileNav([], pages, ROOT_URL, '17 Hands Coffee')).toEqual([
+      { label: 'Gallery', url: '/Gallery' },
+      { label: 'Menu', url: '/order' },
+    ])
   })
 })

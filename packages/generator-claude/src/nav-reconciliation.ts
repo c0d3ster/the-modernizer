@@ -8,6 +8,33 @@ const firstSegment = (routePath: string): string | undefined => routePath.split(
 const titleCaseFromSegment = (segment: string): string =>
   segment.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 
+const TITLE_SEPARATOR = /\s+[-–—|:•·]\s+/
+
+/**
+ * A menu label from a page title. Titles carry the business name ("Gallery - 17 HANDS COFFEE"),
+ * which says nothing in that business's own menu, so any part naming the site is dropped. A
+ * title that is only the site name falls back to the URL's last segment.
+ */
+export const pageMenuLabel = (title: string, routePath: string, siteName?: string): string => {
+  const name = siteName?.trim().toLowerCase()
+  const parts = title.split(TITLE_SEPARATOR).map((t) => t.trim()).filter(Boolean)
+  const kept = name ? parts.filter((t) => !t.toLowerCase().includes(name) && !name.includes(t.toLowerCase())) : parts
+  return kept[0] || titleCaseFromSegment(routePath.split('/').filter(Boolean).pop() ?? '') || title
+}
+
+// Below this many top-level links a menu without Home reads as broken (a lone "Gallery" tab)
+const HOME_LINK_BELOW = 4
+
+/**
+ * Puts a Home link first when the menu is short and has none. A big menu can leave Home to the
+ * logo; a two- or three-link menu without it looks like a fragment.
+ */
+export const withHomeLink = (nav: NavItem[]): NavItem[] => {
+  if (nav.length === 0 || nav.length >= HOME_LINK_BELOW) return nav
+  if (nav.some((item) => item.url === '/')) return nav
+  return [{ label: 'Home', url: '/' }, ...nav]
+}
+
 /**
  * Reconciles the extracted nav tree against the pages that actually got crawled. Nav is
  * extracted from the site's own <nav> menu HTML; pages come from crawling independently — they
@@ -23,7 +50,7 @@ const titleCaseFromSegment = (segment: string): string =>
  *    exists, otherwise grouped into a new synthesized entry (or added standalone if there's only
  *    one orphan for that segment).
  */
-export const reconcileNav = (nav: NavItem[], pages: PageSchema[], rootUrl: string): NavItem[] => {
+export const reconcileNav = (nav: NavItem[], pages: PageSchema[], rootUrl: string, siteName?: string): NavItem[] => {
   const routePathOf = (url: string): string => urlToRoutePath(url, rootUrl)
   const pageRoutePaths = new Set(pages.map((p) => routePathOf(p.url)))
 
@@ -69,7 +96,7 @@ export const reconcileNav = (nav: NavItem[], pages: PageSchema[], rootUrl: strin
     if (!segment || !orphansForSegment) return item
 
     mergedSegments.add(segment)
-    const newChildren = orphansForSegment.map((p) => ({ label: p.title, url: routePathOf(p.url) }))
+    const newChildren = orphansForSegment.map((p) => ({ label: pageMenuLabel(p.title, routePathOf(p.url), siteName), url: routePathOf(p.url) }))
     return { ...item, children: [...(item.children ?? []), ...newChildren] }
   })
 
@@ -77,7 +104,7 @@ export const reconcileNav = (nav: NavItem[], pages: PageSchema[], rootUrl: strin
   for (const [segment, orphans] of orphansBySegment) {
     if (mergedSegments.has(segment)) continue
 
-    const children = orphans.map((p) => ({ label: p.title, url: routePathOf(p.url) }))
+    const children = orphans.map((p) => ({ label: pageMenuLabel(p.title, routePathOf(p.url), siteName), url: routePathOf(p.url) }))
     const [firstChild] = children
     if (!firstChild) continue
 
