@@ -1,12 +1,9 @@
-import { profileFor, verticalOf } from '@modernizer/design-guide'
-import type { PrimaryActionKind, VerticalProfile } from '@modernizer/design-guide'
+import { profileFor, resolvePrimaryAction, telHref, verticalOf } from '@modernizer/design-guide'
+import type { SiteAction, VerticalProfile } from '@modernizer/design-guide'
 import type { SiteSchema } from '@modernizer/schema'
 import { unwrapWaybackUrl } from './wayback-utils.js'
 
-export interface SiteAction {
-  text: string
-  url: string
-}
+export type { SiteAction }
 
 /** Everything the local generator decides from the site's vertical profile. */
 export interface SiteStyle {
@@ -16,20 +13,6 @@ export interface SiteStyle {
   callAction: SiteAction | null
   headerPhone: string | undefined
 }
-
-// Page paths that fulfil each kind of main action, best match first
-const ACTION_PATHS: Readonly<Record<PrimaryActionKind, readonly RegExp[]>> = {
-  book: [/book|appointment|schedul/, /request/, /contact/],
-  schedule: [/schedul|book|service-request/, /request|estimate|quote/, /contact/],
-  reserve: [/reserv|booking/, /contact|visit/],
-  order: [/order/, /menu/],
-  estimate: [/estimate|quote/, /appointment|schedul/, /contact/],
-  consult: [/consult|case-review|evaluation/, /contact/],
-  call: [/contact/],
-  contact: [/contact/],
-}
-
-const telHref = (phone: string): string => `tel:${phone.replace(/[^\d+]/g, '')}`
 
 const pagePaths = (schema: SiteSchema): string[] => {
   const root = unwrapWaybackUrl(schema.rootUrl)
@@ -44,18 +27,14 @@ const pagePaths = (schema: SiteSchema): string[] => {
 }
 
 /**
- * Picks the site's main action from its vertical: a page that fulfils it (a booking or contact page),
- * otherwise a tap-to-call link, otherwise none.
+ * Picks the site's main action: the vertical's own when the site can fulfil it, otherwise the closest
+ * thing it can (see resolvePrimaryAction), otherwise none.
  */
 export const resolveSiteStyle = (schema: SiteSchema): SiteStyle => {
   const profile = profileFor(verticalOf(schema))
   const phone = schema.footer?.phone?.trim() || undefined
   const callAction = phone ? { text: `Call ${phone}`, url: telHref(phone) } : null
-  const paths = pagePaths(schema)
-  const { kind, label } = profile.primaryAction
-
-  const page = ACTION_PATHS[kind].map((pattern) => paths.find((p) => pattern.test(p.toLowerCase()))).find((p): p is string => Boolean(p))
-  const primaryAction = page ? { text: label, url: page } : callAction ? { text: 'Call now', url: callAction.url } : null
+  const primaryAction = resolvePrimaryAction({ profile, pages: schema.pages, paths: pagePaths(schema), phone })
   return {
     profile,
     primaryAction,

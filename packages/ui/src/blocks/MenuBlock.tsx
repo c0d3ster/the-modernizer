@@ -4,7 +4,7 @@ import { Button } from '../shadcn/button'
 import { cn } from '../lib/cn'
 import { skipOptimization } from '../lib/image'
 import { container, section } from '../styles/tokens'
-import { shortCategoryLabel } from '../lib/menu-labels'
+import { menuCategoryId, shortCategoryLabel } from '../lib/menu-labels'
 import { MenuCategoryNav } from './MenuCategoryNav'
 
 interface MenuBlockProps {
@@ -12,10 +12,6 @@ interface MenuBlockProps {
 }
 
 type MenuItem = MenuBlockData['categories'][number]['items'][number]
-
-// Index-prefixed so two categories with the same name still get their own anchor
-const categoryId = (name: string, index: number): string =>
-  `menu-${index + 1}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
 
 const OrderButton = ({ url }: { url: string }): React.ReactElement => (
   <Button asChild size="lg">
@@ -68,11 +64,11 @@ export const MenuBlock = ({ block }: MenuBlockProps): React.ReactElement => {
           </div>
         )}
         {categories.length > 1 && (
-          <MenuCategoryNav categories={categories.map((category, i) => ({ id: categoryId(category.name, i), label: shortCategoryLabel(category.name) }))} />
+          <MenuCategoryNav categories={categories.map((category, i) => ({ id: menuCategoryId(category.name, i), label: shortCategoryLabel(category.name) }))} />
         )}
         <div className="space-y-12">
           {categories.map((category, i) => (
-            <div key={i} id={categoryId(category.name, i)} className="scroll-mt-36 lg:scroll-mt-48">
+            <div key={i} id={menuCategoryId(category.name, i)} className="scroll-mt-36 lg:scroll-mt-48">
               <CategoryHeading className="text-2xl font-bold">{category.name}</CategoryHeading>
               {category.description && <p className="mt-2 text-muted-foreground">{category.description}</p>}
               <ul className="mt-4 grid gap-x-10 md:grid-cols-2">

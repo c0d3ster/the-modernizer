@@ -16,9 +16,14 @@ const site = (overrides: Partial<SiteSchema>): SiteSchema => ({
   ...overrides,
 })
 
+const withPage = (path: string, title: string): SiteSchema['pages'] => [
+  ...site({}).pages,
+  { url: `https://example.com${path}`, title, archetype: PageArchetype.Generic, blocks: [] },
+]
+
 describe('vertical design direction in the Claude prompts', () => {
   it('gives a dental practice its own fonts, header and main action', () => {
-    const { cached, task } = buildShellPrompt(site({ siteName: 'Valley Family Dentistry', nav: [{ label: 'New Patients', url: '/new-patients' }] }))
+    const { cached, task } = buildShellPrompt(site({ siteName: 'Valley Family Dentistry', nav: [{ label: 'New Patients', url: '/new-patients' }], pages: withPage('/contact', 'Contact') }))
     expect(cached).toContain('## Design Direction (Dental and orthodontic practice)')
     expect(generateClaudeLayout(site({ siteName: 'Valley Family Dentistry' }))).toContain("Playfair_Display({ subsets: ['latin'], display: 'swap', variable: '--font-display' })")
     expect(task).toContain('Do NOT generate it')
@@ -28,7 +33,7 @@ describe('vertical design direction in the Claude prompts', () => {
   })
 
   it('leaves the header phone out for a restaurant', () => {
-    const { cached, task } = buildShellPrompt(site({ siteName: 'Antica Trattoria', nav: [{ label: 'Menu', url: '/menu' }, { label: 'Reservations', url: '/reservations' }] }))
+    const { cached, task } = buildShellPrompt(site({ siteName: 'Antica Trattoria', nav: [{ label: 'Menu', url: '/menu' }, { label: 'Reservations', url: '/reservations' }], pages: withPage('/reservations', 'Reservations') }))
     expect(cached).toContain('Fraunces')
     expect(task).toContain('"Make a reservation"')
     expect(task).not.toContain('tap-to-call')
@@ -94,5 +99,36 @@ describe('layout lessons in the page prompts', () => {
     expect(buildPagePrompt(schema, gallery, '').task).toContain('compact, styled title band')
     expect(buildPagePrompt(schema, gallery, '').task).not.toContain('sticky category bar')
     expect(buildPagePrompt(schema, menuPage, '').task).toContain('sticky category bar')
+  })
+
+  it('hands the menu page its category links instead of letting it write a bar', () => {
+    const { task } = buildPagePrompt(schema, menuPage, '')
+    expect(task).toContain('categories={[{"id":"menu-1-espresso","label":"Espresso"},{"id":"menu-2-bakery","label":"Bakery"}]}')
+    expect(task).toContain('no "use client"')
+  })
+})
+
+describe('lessons from a restaurant with no website', () => {
+  const schema = site({
+    siteName: 'Ember Tacos',
+    vertical: 'restaurant',
+    brandColors: { primary: '#b23c0b', secondary: '#cc9541' },
+    logoUrl: 'https://example.com/logo.png',
+    images: [{ url: 'https://example.com/logo.png', kind: 'logo', width: 152, height: 152, pageUrl: 'https://example.com/', order: 0 }],
+    pages: withPage('/menu', 'Menu'),
+  })
+
+  it('never offers reservations the restaurant does not take', () => {
+    const shell = buildShellPrompt(schema)
+    expect(shell.task).toContain('"See the menu", linked to /menu')
+    expect(shell.cached + shell.task).not.toContain('Make a reservation')
+  })
+
+  it('caps a small logo at its own size', () => {
+    expect(buildShellPrompt(schema).cached).toContain('never show it wider than 152px')
+  })
+
+  it('says the secondary surface is light', () => {
+    expect(buildShellPrompt(schema).cached).toContain('LIGHT neutrals')
   })
 })

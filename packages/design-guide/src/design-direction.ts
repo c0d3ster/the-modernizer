@@ -10,9 +10,10 @@ const bullets = (items: readonly string[]): string => items.map((i) => `- ${i}`)
 /**
  * Markdown design direction for a generator prompt: the vertical's character and conventions, then
  * the rubric's good patterns and costly problems. Deterministic for a given profile, so it caches.
+ * `mainAction` is the action this site can really fulfil (see resolvePrimaryAction).
  */
-export const designDirection = (profile: VerticalProfile): string => {
-  const { theme, hero, primaryAction } = profile
+export const designDirection = (profile: VerticalProfile, mainAction: string | null = profile.primaryAction.label): string => {
+  const { theme, hero } = profile
   const problems = PROBLEM_RULES.filter((r) => (r.scoring.type === 'fixed' ? r.scoring.points : r.scoring.max) >= GENERATOR_PROBLEM_MIN_POINTS)
 
   return `## Design Direction (${profile.label})
@@ -28,7 +29,7 @@ ${profile.character}
 - Tone of the copy: ${profile.tone}
 
 ### Structure
-- Main action everywhere: "${primaryAction.label}"${profile.headerPhone ? ', with the phone number as a tap-to-call button in the header' : ''}. One header bar, sticky, full width.
+- ${mainAction ? `Main action everywhere: "${mainAction}"` : 'No main action button: the site has nothing for one to link to'}${profile.headerPhone ? ', with the phone number as a tap-to-call button in the header' : ''}. One header bar, sticky, full width.
 - Home page, in this order:
 ${profile.homeSections.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}
 - Trust signals to surface, only where the content states them (never invent a rating, count or year):
