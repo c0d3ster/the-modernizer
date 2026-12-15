@@ -7,6 +7,7 @@
     "./shadcn": "./src/shadcn/index.ts",
     "./blocks": "./src/blocks/index.ts",
     "./layout": "./src/layout/index.ts",
+    "./menu-labels": "./src/lib/menu-labels.ts",
     "./styles": "./src/styles/tailwind-preset.ts"
   },
   "scripts": {

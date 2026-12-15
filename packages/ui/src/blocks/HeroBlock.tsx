@@ -46,13 +46,33 @@ const Actions = ({ block, secondaryCta, onPhoto, light }: { block: HeroBlockData
 export const HeroBlock = ({ block, variant = 'overlay', secondaryCta }: HeroBlockProps): React.ReactElement => {
   const { heading, subheading, backgroundImageUrl, compact } = block
 
-  // Compact mode: page-title banner for inner pages, no image
-  if (compact && !backgroundImageUrl) {
+  // Compact mode: the title band inner pages open with. Short enough that the page's own content
+  // starts on the first screen; a photo, if the page had one, is only a faint texture behind it.
+  if (compact) {
+    const { ctaText, ctaUrl } = block
     return (
-      <section className="border-b border-border bg-muted/60 py-12 md:py-16">
-        <div className={cn(container)}>
-          <h1 className="text-3xl font-bold md:text-5xl">{heading}</h1>
-          {subheading && <p className="mt-4 max-w-2xl text-lg text-muted-foreground">{subheading}</p>}
+      <section className="relative overflow-hidden bg-primary text-primary-foreground">
+        {backgroundImageUrl && (
+          <>
+            <Image src={backgroundImageUrl} alt="" aria-hidden="true" fill priority sizes="100vw" unoptimized={skipOptimization(backgroundImageUrl)} className="object-cover opacity-20 mix-blend-luminosity" />
+            <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-primary via-primary/90 to-primary/60" />
+          </>
+        )}
+        <div className={cn(container, 'relative py-10 text-center sm:py-12')}>
+          <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">{heading}</h1>
+          <div aria-hidden="true" className="mx-auto mt-4 flex w-32 items-center gap-3">
+            <span className="h-px flex-1 bg-current opacity-40" />
+            <span className="size-1.5 rotate-45 bg-current opacity-70" />
+            <span className="h-px flex-1 bg-current opacity-40" />
+          </div>
+          {subheading && <p className="mx-auto mt-4 max-w-2xl text-lg">{subheading}</p>}
+          {ctaText && ctaUrl && (
+            <div className="mt-6 flex justify-center">
+              <Button asChild className="bg-primary-foreground text-primary hover:bg-primary-foreground/90">
+                <a href={ctaUrl}>{ctaText}</a>
+              </Button>
+            </div>
+          )}
         </div>
       </section>
     )

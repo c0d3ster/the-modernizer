@@ -170,6 +170,20 @@ export const navSource = ({ nav, pages, rootUrl, siteName }: Pick<SiteSchema, 'n
   return items.map((item, i) => ({ ...item, label: labels[i] ?? item.label }))
 }
 
+// Below this many top-level links a menu without Home reads as broken (a lone "Gallery" tab)
+const HOME_LINK_BELOW = 4
+
+/**
+ * Puts a Home link first when the built menu is short. buildNav drops home links because the logo
+ * covers them, which is right for a big menu; a two- or three-link menu without Home looks like a
+ * fragment.
+ */
+export const withHomeLink = (nav: NavItem[]): NavItem[] => {
+  if (nav.length === 0 || nav.length >= HOME_LINK_BELOW) return nav
+  if (nav.some((item) => item.url === '/')) return nav
+  return [{ label: 'Home', url: '/' }, ...nav]
+}
+
 // Characters of menu text that fit beside the logo and buttons at small-laptop width (1366px)
 const NAV_CHAR_BUDGET = 64
 
@@ -213,7 +227,7 @@ export const generateLayout = (schema: SiteSchema, style?: SiteStyle): string =>
       }
     })
   )
-  const builtNav = buildNav(navSource(schema), rootUrl, pagePathnames, navMaxItems)
+  const builtNav = withHomeLink(buildNav(navSource(schema), rootUrl, pagePathnames, navMaxItems))
   const navLiteral = JSON.stringify(builtNav, null, 2)
 
   const footerProps: string[] = []
