@@ -83,9 +83,44 @@ export const monogram = (siteName: string): string => {
   return (word?.match(/[a-z0-9]/i)?.[0] ?? 'S').toUpperCase()
 }
 
+const LOGO_TIMEOUT_MS = 15_000
+// The icon loads on every page, so a huge original is not worth carrying
+const MAX_ICON_LOGO_BYTES = 1_000_000
+
+/** The image, whole and centered, on a square transparent canvas. */
+const wrapAsIcon = (dataUrl: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <image width="64" height="64" preserveAspectRatio="xMidYMid meet" href="${dataUrl}"/>
+</svg>
+`
+
+const fetchLogoDataUrl = async (logoUrl: string): Promise<string> => {
+  const response = await fetch(logoUrl, { signal: AbortSignal.timeout(LOGO_TIMEOUT_MS) })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const type = response.headers.get('content-type')?.split(';')[0]?.trim() ?? ''
+  if (!/^image\/[\w.+-]+$/.test(type)) throw new Error(`not an image (${type || 'no content type'})`)
+  const bytes = Buffer.from(await response.arrayBuffer())
+  if (bytes.length > MAX_ICON_LOGO_BYTES) throw new Error(`${Math.round(bytes.length / 1000)} KB is too large`)
+  return `data:${type};base64,${bytes.toString('base64')}`
+}
+
 /**
- * A favicon for src/app/icon.svg (Next.js links it automatically): the business initial on its
- * brand color. Without one, browsers request /favicon.ico, get a 404 and log a console error.
+ * The favicon for src/app/icon.svg: always the logo the header shows. Only a site with no logo, or
+ * one whose file can't be used, gets the monogram.
+ */
+export const generateFavicon = async ({ siteName, logoUrl }: Pick<SiteSchema, 'siteName' | 'logoUrl'>, palette: Pick<Palette, 'primary' | 'primaryForeground'>): Promise<string> => {
+  if (!logoUrl) return generateIconSvg(siteName, palette)
+  try {
+    return wrapAsIcon(await fetchLogoDataUrl(logoUrl))
+  } catch (err) {
+    process.stderr.write(`  Couldn't use the logo as the favicon (${err instanceof Error ? err.message : String(err)}); using the business initial\n`)
+    return generateIconSvg(siteName, palette)
+  }
+}
+
+/**
+ * The stand-in favicon when there is no logo (Next.js links it automatically): the business initial
+ * on its brand color. Without one, browsers request /favicon.ico, get a 404 and log a console error.
  */
 export const generateIconSvg = (siteName: string, { primary, primaryForeground }: Pick<Palette, 'primary' | 'primaryForeground'>): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">

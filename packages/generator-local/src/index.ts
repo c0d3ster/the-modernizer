@@ -19,7 +19,7 @@ import {
   generatePrettier,
   generateEslint,
   collectImageHostnames,
-  generateIconSvg,
+  generateFavicon,
   resolvePalette,
 } from '@modernizer/generator-config'
 
@@ -80,10 +80,11 @@ export const generateSite = async (schema: SiteSchema, outputDir: string): Promi
 
   // 3. App directory: layout, global styles and the favicon (Next.js links src/app/icon.svg itself)
   await mkdir(join(outputDir, 'src/app'), { recursive: true })
+  const favicon = await generateFavicon(schema, resolvePalette(schema.brandColors, style.profile.theme))
   await Promise.all([
     writeFile(join(outputDir, 'src/app/globals.css'), generateGlobalsCss(schema.brandColors, style.profile.theme)),
     writeFile(join(outputDir, 'src/app/layout.tsx'), generateLayout(schema, style)),
-    writeFile(join(outputDir, 'src/app/icon.svg'), generateIconSvg(schema.siteName, resolvePalette(schema.brandColors, style.profile.theme))),
+    writeFile(join(outputDir, 'src/app/icon.svg'), favicon),
   ])
 
   // 4. One page file per PageSchema
