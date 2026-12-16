@@ -2,7 +2,7 @@ import { playwrightFetch, playwrightRenderUntil, closeBrowser, resolvePlaywright
 import { staticFetch } from './static-fetcher.js'
 import { extractImages, extractLinks, extractTitle } from './link-extractor.js'
 import { fetchDisallowedPaths, isAllowed } from './robots.js'
-import { movedSiteRoot, normalizeUrl, unwrapWaybackUrl } from './url-utils.js'
+import { movedSiteRoot, normalizeUrl, rehostUrl, unwrapWaybackUrl } from './url-utils.js'
 import type { CrawlOptions } from './types.js'
 import { VENDOR_MENU_PAGES } from './vendor-pages.js'
 import type { CrawlResult } from '@modernizer/schema'
@@ -41,6 +41,8 @@ export const crawl = async (
 
   // Both follow the seed when it redirects to another host (see below)
   let rootUrl = normalizeUrl(seedUrl)
+  // Hosts the seed was reached by before it moved: links to them still belong to the site
+  const formerRoots: string[] = []
   let disallowedPaths = opts.respectRobotsTxt
     ? await fetchDisallowedPaths(rootUrl)
     : []
@@ -74,12 +76,17 @@ export const crawl = async (
           // example.wordpress.com): that host is the site, or every link on it would look external
           const movedTo = depth === 0 ? movedSiteRoot(rootUrl, normalizedFinal) : null
           if (movedTo) {
+            formerRoots.push(rootUrl)
             rootUrl = movedTo
             if (opts.respectRobotsTxt) disallowedPaths = await fetchDisallowedPaths(rootUrl)
           }
 
+          // Links that still use a former host are the same pages on the new one
           const internalLinks = depth < opts.maxDepth
-            ? extractLinks(html, finalUrl, rootUrl)
+            ? [...new Set([
+                ...extractLinks(html, finalUrl, rootUrl),
+                ...formerRoots.flatMap((former) => extractLinks(html, finalUrl, former).map((link) => rehostUrl(link, rootUrl))),
+              ])]
             : []
 
           if (results.length >= opts.maxPages) return

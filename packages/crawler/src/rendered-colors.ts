@@ -30,6 +30,10 @@ const NAME_SHIM = 'globalThis.__name = globalThis.__name || ((f) => f)'
 // A social icon carries the network's color, not the business's
 const SOCIAL_LINK = 'facebook.com|fb.com|instagram.com|twitter.com|//x.com|linkedin.com|youtube.com|youtu.be|tiktok.com|yelp.com|pinterest.com|nextdoor.com|google.com'
 const SOCIAL_CLASS = '[class*=social i]'
+const NETWORK_NAME = 'facebook|instagram|twitter|linkedin|youtube|tiktok|yelp|pinterest|nextdoor'
+// A social wrapper is a small row of icons; page-sized wrappers (body.has-social-icons) would exclude everything
+const SOCIAL_WRAPPER_MAX_AREA = 60_000
+const PAGE_LEVEL = 'html, body, header, nav, main, [role=banner]'
 
 // A button's worth of area: less fill than this is an icon or a badge, not the brand's main color
 const MIN_FILL_WEIGHT = 1500
@@ -76,7 +80,7 @@ interface RawSample extends Rgb {
  * Runs in the page: every color on buttons, calls to action, the header and links, weighed by area.
  * Self-contained for page.evaluate.
  */
-const measureColors = ({ ignored, socialLink, socialClass }: { ignored: string; socialLink: string; socialClass: string }): RawSample[] => {
+const measureColors = ({ ignored, socialLink, socialClass, pageLevel, socialMaxArea }: { ignored: string; socialLink: string; socialClass: string; pageLevel: string; socialMaxArea: number }): RawSample[] => {
   const samples: RawSample[] = []
   const canvas = document.createElement('canvas')
   canvas.width = 1
@@ -94,7 +98,13 @@ const measureColors = ({ ignored, socialLink, socialClass }: { ignored: string; 
   }
   const social = new RegExp(socialLink.replace(/\./g, '\\.'), 'i')
   const visible = (el: Element): DOMRect | null => {
-    if (el.closest(ignored) || el.closest(socialClass) || social.test(el.closest('a')?.href ?? '')) return null
+    const wrapper = el.closest(socialClass)
+    const inSocialRow = (): boolean => {
+      if (!wrapper || wrapper.matches(pageLevel)) return false
+      const box = wrapper.getBoundingClientRect()
+      return box.width * box.height <= socialMaxArea
+    }
+    if (el.closest(ignored) || inSocialRow() || social.test(el.closest('a')?.href ?? '')) return null
     const r = el.getBoundingClientRect()
     return r.width > 0 && r.height > 0 && r.top < window.innerHeight * 3 ? r : null
   }
@@ -173,9 +183,12 @@ export const logoColors = (pixels: readonly number[]): ColorSample[] => {
 }
 
 /** Runs in the page: the header image named like a logo, else the one linking home. */
-const findHeaderLogo = (): string | null => {
+const findHeaderLogo = ({ socialLink, networkName }: { socialLink: string; networkName: string }): string | null => {
+  const social = new RegExp(socialLink.replace(/\./g, '\\.'), 'i')
+  const network = new RegExp(networkName, 'i')
   const images = [...document.querySelectorAll<HTMLImageElement>('header img, nav img, [role=banner] img')].filter((img) => {
     const r = img.getBoundingClientRect()
+    if (social.test(img.closest('a')?.href ?? '') || network.test(`${img.src} ${img.alt} ${img.className}`)) return false
     return r.width > 0 && r.height > 0 && /^https?:/.test(img.currentSrc || img.src)
   })
   const named = images.find((img) => /logo|brand-?mark/i.test(`${img.src} ${img.alt} ${img.className}`))
@@ -210,13 +223,18 @@ const readLogoPixels = async (context: BrowserContext, page: Page, logoUrl: stri
   }, dataUrl)
 }
 
-/** Button and header fills first, then the logo, then link text, which is often a theme default. */
+/**
+ * Button and header fills first, then the logo, then link text, which is often a theme default.
+ * Colors are deduped and capped within each source, not across them: the logo keeps its main color
+ * when buttons use the same one, since the logo's pair is read from its own samples.
+ */
 export const orderSamples = (raw: readonly RawSample[], logo: readonly ColorSample[]): ColorSample[] => {
+  const firstOfEach = (samples: readonly ColorSample[]): ColorSample[] => {
+    const seen = new Set<string>()
+    return samples.filter(({ hex }) => !seen.has(hex) && Boolean(seen.add(hex))).slice(0, MAX_SAMPLES)
+  }
   const fills = rankSamples(raw, 'fill').filter(({ weight }) => weight >= MIN_FILL_WEIGHT)
-  const seen = new Set<string>()
-  return [...fills, ...logo, ...rankSamples(raw, 'link')]
-    .filter(({ hex }) => !seen.has(hex) && Boolean(seen.add(hex)))
-    .slice(0, MAX_SAMPLES)
+  return [...firstOfEach(fills), ...firstOfEach(logo), ...firstOfEach(rankSamples(raw, 'link'))]
 }
 
 /**
@@ -232,8 +250,8 @@ export const sampleRenderedBrand = async (url: string, { headless = true, logoUr
     const page = await context.newPage()
     await page.goto(url, { waitUntil: 'load', timeout: 30_000 })
     await page.waitForTimeout(1500)
-    const raw = await page.evaluate(measureColors, { ignored: PLATFORM_CHROME_SELECTOR, socialLink: SOCIAL_LINK, socialClass: SOCIAL_CLASS })
-    const headerLogoUrl = await page.evaluate(findHeaderLogo)
+    const raw = await page.evaluate(measureColors, { ignored: PLATFORM_CHROME_SELECTOR, socialLink: SOCIAL_LINK, socialClass: SOCIAL_CLASS, pageLevel: PAGE_LEVEL, socialMaxArea: SOCIAL_WRAPPER_MAX_AREA })
+    const headerLogoUrl = await page.evaluate(findHeaderLogo, { socialLink: SOCIAL_LINK, networkName: NETWORK_NAME })
     // The HTML's logo is the largest file it offers; the header may show a thumbnail with blended edges
     const source = logoUrl && NAMED_LOGO.test(logoUrl) ? logoUrl : (headerLogoUrl ?? logoUrl)
     const pixels = source ? await readLogoPixels(context, page, source).catch((): number[] => []) : []

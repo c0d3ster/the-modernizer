@@ -1,5 +1,5 @@
 import { PageArchetype, siteSchemaSchema } from '@modernizer/schema'
-import type { SiteContact, SiteSchema } from '@modernizer/schema'
+import type { BrandColors, SiteContact, SiteSchema } from '@modernizer/schema'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -46,6 +46,8 @@ const classifyPage = async (title: string, html: string, index: number, total: n
 const present = (value: string | undefined): string | undefined => value?.trim() || undefined
 
 /** The model's reading of the header and footer, with gaps filled from links and text patterns in the same HTML. */
+const withoutSecondary = ({ secondary: _old, ...others }: BrandColors): BrandColors => others
+
 export const mergeContact = (fromModel: SiteContact | undefined, fromHtml: SiteContact): SiteContact | undefined => {
   const phone = present(fromModel?.phone) ?? fromHtml.phone
   const email = present(fromModel?.email) ?? fromHtml.email
@@ -101,13 +103,17 @@ export const extract = async (
   const externalCss = await fetchLinkedCss(
     uniqueResults.map((r) => ({ rawHtml: r.rawHtml, url: r.finalUrl || r.url }))
   )
-  const rendered = (options.renderedColors ?? []).map((c, i): ColorCandidate => ({ label: `rendered-${c.source ?? 'page'}-${i + 1}`, hex: c.hex, confidence: 'high' }))
+  // A color several sources share is one candidate; the per-source pairs in brandOptions keep their own copies
+  const rendered = (options.renderedColors ?? [])
+    .filter((c, i, all) => all.findIndex((other) => other.hex === c.hex) === i)
+    .map((c, i): ColorCandidate => ({ label: `rendered-${c.source ?? 'page'}-${i + 1}`, hex: c.hex, confidence: 'high' }))
   const colorCandidates = [...rendered, ...extractCandidateColors(uniqueResults, externalCss)]
 
   // --- LLM: site-level data from chrome (1 call) ---
   const brands = brandOptions(options.renderedColors)
   const siteData = await extractSiteData(chromeHtml, rootUrl, colorCandidates, brands)
-  const brand = chooseBrand(brands, options.colorSource, siteData.brandSource) ?? (rendered[0] && { primary: rendered[0].hex })
+  const chosenBrand = chooseBrand(brands, options.colorSource, siteData.brandSource)
+  const brand = chosenBrand ?? (rendered[0] && { primary: rendered[0].hex })
   if (brand) {
     const judged = brands.site && brands.logo && (options.colorSource ?? 'auto') === 'auto'
     console.log(`  [color] ${[brand.primary, brand.secondary].filter(Boolean).join(', ')} from the ${brand === brands.logo ? 'logo' : 'site'}${judged ? ' (both had colors; --color-source changes the pick)' : ''}`)
@@ -160,7 +166,8 @@ export const extract = async (
     rootUrl,
     siteName: siteData.siteName,
     ...(siteData.tagline && { tagline: siteData.tagline }),
-    brandColors: { ...siteData.brandColors, ...brand },
+    // A chosen pair replaces the model's secondary too (as --color-source does), or a one-color logo would keep the old site's second color
+    brandColors: chosenBrand ? { ...withoutSecondary(siteData.brandColors), ...chosenBrand } : { ...siteData.brandColors, ...brand },
     ...((brands.site || brands.logo) && { brandOptions: brands }),
     ...(logoUrl && { logoUrl }),
     ...(heroImageUrl && { heroImageUrl }),

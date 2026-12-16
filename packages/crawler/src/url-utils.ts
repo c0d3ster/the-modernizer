@@ -43,8 +43,22 @@ export const isSameDomain = (url: string, rootUrl: string): boolean => {
   }
 }
 
+/** Points a link on the old seed host at the new site root's host, so both spellings of the site are one set of pages. */
+export const rehostUrl = (url: string, newRoot: string): string => {
+  try {
+    const parsed = new URL(url)
+    const root = new URL(newRoot)
+    parsed.protocol = root.protocol
+    parsed.host = root.host
+    return normalizeUrl(parsed.toString())
+  } catch {
+    return url
+  }
+}
+
 // Hosts shared by many businesses, where following a forwarded domain would crawl everyone's pages
-const SHARED_HOST = /(^|\.)(facebook|instagram|linkedin|twitter|x|tiktok|youtube|yelp|linktr|google|godaddy|sedo|hugedomains|afternic|dan)\.(com|ee)$/
+const SHARED_HOST =
+  /(^|\.)(facebook|fb|instagram|linkedin|twitter|x|tiktok|youtube|youtu|yelp|pinterest|nextdoor|linktr|google|godaddy|sedo|hugedomains|afternic|dan|angi|angieslist|bbb|thumbtack|homeadvisor|houzz|yellowpages|manta|mapquest|tripadvisor|opentable|toasttab|doordash|ubereats|grubhub|eventbrite|amazon|ebay|etsy|apple|microsoft|bing|wikipedia|reddit|github)\.(com|ee|org|net|be|me)$/
 
 /** The site's real root when the seed URL redirected to another host, or null when it stayed or left for a shared one. */
 export const movedSiteRoot = (seedUrl: string, finalUrl: string): string | null => {

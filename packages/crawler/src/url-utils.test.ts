@@ -8,6 +8,7 @@ import {
   isSameDomain,
   movedSiteRoot,
   normalizeUrl,
+  rehostUrl,
   unwrapWaybackUrl,
 } from './url-utils.js'
 
@@ -226,6 +227,8 @@ describe('movedSiteRoot', () => {
   it('stays put on the same host, and never adopts a host many businesses share', () => {
     expect(movedSiteRoot('https://plumber.com/', 'https://plumber.com/home')).toBeNull()
     expect(movedSiteRoot('https://plumber.com/', 'https://www.facebook.com/plumber')).toBeNull()
+    expect(movedSiteRoot('https://plumber.com/', 'https://www.angi.com/companylist/x')).toBeNull()
+    expect(movedSiteRoot('https://plumber.com/', 'https://www.bbb.org/us/va/x')).toBeNull()
   })
 })
 
@@ -241,5 +244,11 @@ describe('isInfrastructureUrl', () => {
     expect(isInfrastructureUrl('https://example.com/menu')).toBe(false)
     expect(isInfrastructureUrl('https://example.com/wp-tips-for-owners')).toBe(false)
     expect(isNavigableUrl('https://example.com/cdn-cgi/l/email-protection', 'https://example.com/')).toBe(false)
+  })
+})
+
+describe('rehostUrl', () => {
+  it('moves a link from the old seed host to the new site host', () => {
+    expect(rehostUrl('https://plumber.com/about/', 'https://www.plumber.com/')).toBe('https://www.plumber.com/about')
   })
 })
