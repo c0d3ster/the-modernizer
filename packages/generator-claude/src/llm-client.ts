@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
+import { repairIcons } from './icon-check.js'
 import { syntaxErrors } from './syntax-check.js'
 
 const MODEL = 'claude-sonnet-5'
@@ -99,13 +100,23 @@ export interface PromptParts {
   task: string
 }
 
+export interface CallOptions {
+  verbose?: boolean
+  /** Problems in otherwise valid files (invented quotes, empty call links); a retry is told about each one */
+  check?: (files: readonly GeneratedFile[]) => string[]
+}
+
+const correctionNote = (problems: readonly string[]): string =>
+  problems.length ? `\n\n## Fix these problems from your previous attempt\n${problems.map((p) => `- ${p}`).join('\n')}` : ''
+
 /** Calls Claude with the write_files tool forced, validates the response, and retries on malformed output. */
-export const callClaudeForFiles = async (prompt: PromptParts, label: string, verbose = false): Promise<GeneratedFile[]> => {
+export const callClaudeForFiles = async (prompt: PromptParts, label: string, { verbose = false, check }: CallOptions = {}): Promise<GeneratedFile[]> => {
   let files: GeneratedFile[] | undefined
+  let problems: string[] = []
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS && !files; attempt++) {
     if (verbose) {
-      process.stdout.write(attempt === 1 ? `  [${label}] calling Claude...\n` : `  [${label}] retrying after malformed response...\n`)
+      process.stdout.write(attempt === 1 ? `  [${label}] calling Claude...\n` : `  [${label}] retrying...\n`)
     }
 
     const stream = getClient().messages.stream({
@@ -122,7 +133,7 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, ver
           role: 'user',
           content: [
             { type: 'text', text: prompt.cached, cache_control: { type: 'ephemeral' } },
-            { type: 'text', text: prompt.task },
+            { type: 'text', text: `${prompt.task}${correctionNote(problems)}` },
           ],
         },
       ],
@@ -176,7 +187,18 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, ver
       if (attempt < MAX_ATTEMPTS) continue
     }
 
-    files = parsed.data.files
+    problems = errors.length ? [] : (check?.(parsed.data.files) ?? [])
+    if (problems.length) {
+      process.stderr.write(`  [${label}] generated content has problems (attempt ${attempt}/${MAX_ATTEMPTS}):\n${problems.map((p) => `    - ${p}\n`).join('')}`)
+      if (attempt < MAX_ATTEMPTS) continue
+      process.stderr.write(`  [${label}] WARNING: kept the last attempt with the problems above; fix them by hand before showing this site\n`)
+    }
+
+    files = parsed.data.files.map((file) => {
+      const { content, replaced } = repairIcons(file.path, file.content)
+      if (replaced.length) process.stdout.write(`  [${label}] replaced icons lucide-react doesn't have: ${replaced.join(', ')}\n`)
+      return { ...file, content }
+    })
 
     if (verbose) {
       process.stdout.write(

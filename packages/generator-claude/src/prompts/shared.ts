@@ -1,4 +1,4 @@
-import type { BrandColors, NavItem, SiteImage, SiteSchema } from '@modernizer/schema'
+import type { BrandColors, NavItem, SiteContact, SiteImage, SiteSchema } from '@modernizer/schema'
 import { designDirection, profileFor, verticalOf } from '@modernizer/design-guide'
 import { relativizeNavItems } from '../route-utils.js'
 import { homeRoutePath, reconcileNav, withHomeLink } from '../nav-reconciliation.js'
@@ -80,6 +80,15 @@ export const formatImages = (schema: SiteSchema): string => {
 export const LINK_GUARDRAIL =
   'Every nav URL above is already a local route path on THIS Next.js site (e.g. `/about`), not a link to the original live site — use `next/link`\'s `Link` component with that exact path for all internal navigation (navbar, footer, buttons, CTAs). Never hardcode the original site\'s domain or absolute URL for an internal link. Only use a plain `<a>` with a full URL for links that are genuinely external (e.g. social media, third-party booking systems).'
 
+/** Hours, license, further numbers and profiles; each line only when the site states it. */
+export const formatContactExtras = ({ otherPhones = [], hours, license, socialLinks = [] }: SiteContact): string =>
+  [
+    ...otherPhones.map(({ label, number }) => `- ${label ? `${label} phone` : 'Other phone'}: ${number}`),
+    hours && `- Hours: ${hours}`,
+    license && `- License: ${license}`,
+    ...socialLinks.map(({ platform, url }) => `- ${platform} profile: ${url}`),
+  ].filter(Boolean).join('\n')
+
 /**
  * The large block of context (site info, nav, tech stack, provided primitives) shared by the
  * shell prompt and every page prompt, marked as a cache_control breakpoint — only the first call
@@ -109,6 +118,7 @@ ${tagline ? `- Tagline: ${tagline}` : ''}
 ${footer?.phone ? `- Phone: ${footer.phone}` : ''}
 ${footer?.email ? `- Email: ${footer.email}` : ''}
 ${footer?.address ? `- Address: ${footer.address}` : ''}
+${formatContactExtras(footer)}
 
 ## Images (render remote images with \`next/image\`; their hosts are already allowed in next.config.ts)
 ${formatImages(schema)}
@@ -125,7 +135,7 @@ ${formatImages(schema)}
 - Mobile-first responsive design
 
 ## Facts
-Use only facts that appear in this prompt or the page content. Never invent phone numbers, addresses, emails, hours, prices, ratings, review counts, years in business, awards or service areas, and never use placeholder numbers like 555. If a fact you would like to show is missing, leave that element out.
+Use only facts that appear in this prompt or the page content. Never invent customer quotes or testimonials, phone numbers, addresses, emails, hours, prices, ratings, review counts, years in business, awards or service areas, and never use placeholder numbers like 555. If a fact you would like to show is missing, leave that element out: no empty \`tel:\` or \`mailto:\` links, no hidden or "placeholder" buttons.
 
 ${direction}
 

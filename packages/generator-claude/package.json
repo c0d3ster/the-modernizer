@@ -24,6 +24,8 @@
     "@modernizer/generator-config": "workspace:*",
     "@modernizer/schema": "workspace:*",
     "@modernizer/ui": "workspace:*",
+    "lucide-react": "0.400.0",
+    "react": "^19.2.0",
     "zod": "^3.24.2",
     "typescript": "5.9.2"
   }

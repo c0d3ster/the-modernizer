@@ -73,7 +73,8 @@ export const generatePackageJson = (schema: SiteSchema): string =>
         next: '^15.0.0',
         react: '^19.0.0',
         'react-dom': '^19.0.0',
-        'lucide-react': '^0.400.0',
+        // Same version as generator-claude's own dependency, which checks icon names against it
+        'lucide-react': '0.400.0',
         'class-variance-authority': '^0.7.0',
         clsx: '^2.1.0',
         'tailwind-merge': '^3.0.0',
