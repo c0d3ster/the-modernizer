@@ -6,7 +6,7 @@ import { writeFile, mkdir, readFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { Command } from 'commander'
 import { crawl, sampleRenderedColors } from '@modernizer/crawler'
-import { extract, getUsageStats } from '@modernizer/extractor'
+import { extract, getUsageStats, imageInventory } from '@modernizer/extractor'
 import { generateSite } from '@modernizer/generator-local'
 import { VERTICAL_IDS, siteSchemaSchema, verticalIdSchema } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
@@ -169,8 +169,9 @@ program.action(async (url: string | undefined, opts: {
 
     // ── Stage 2: extract ───────────────────────────────────────────────────
     log(`Extracting content...`)
-    const renderedColors = await sampleRenderedColors(pages[0]?.finalUrl ?? url)
-    debug(`  Rendered colors: ${renderedColors.map((c) => c.hex).join(', ') || 'none'}`)
+    const { logoUrl } = imageInventory(pages.map((p) => ({ url: p.finalUrl || p.url, rawHtml: p.rawHtml })))
+    const renderedColors = await sampleRenderedColors(pages[0]?.finalUrl ?? url, { ...(logoUrl && { logoUrl }) })
+    debug(`  Rendered colors: ${renderedColors.map((c) => `${c.hex} (${c.source})`).join(', ') || 'none'}`)
     let schema = await extract(pages, {
       renderedColors,
       ...(opts.orderingVendor && { orderingVendor: opts.orderingVendor }),

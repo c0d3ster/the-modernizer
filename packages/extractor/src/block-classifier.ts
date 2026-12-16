@@ -11,7 +11,8 @@ import type { RawBlock } from './block-splitter.js'
 const outputBlockSchema = z.object({ index: z.number().int().nonnegative() }).passthrough()
 
 const classificationResponseSchema = z.object({
-  archetype: pageArchetypeSchema,
+  // An archetype off the list ("testimonials") must not throw away the page's blocks
+  archetype: pageArchetypeSchema.catch(PageArchetype.Generic),
   blocks: z.array(z.unknown()),
 })
 
@@ -54,7 +55,7 @@ export const classifyBlocks = async (
 
   const result = classificationResponseSchema.safeParse(toolResult)
   if (!result.success) {
-    console.warn(`  [warn] page "${pageTitle}": tool response failed schema validation, falling back to generic blocks`)
+    console.warn(`  [warn] page "${pageTitle}": tool response failed schema validation, falling back to generic blocks (${result.error.issues[0]?.path.join('.') || 'root'}: ${result.error.issues[0]?.message ?? 'invalid'})`)
     return { archetype: PageArchetype.Generic, blocks: genericOf(rawBlocks) }
   }
   const validated = result.data

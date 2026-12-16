@@ -1,5 +1,5 @@
-import { siteSchemaSchema } from '@modernizer/schema'
-import type { SiteSchema } from '@modernizer/schema'
+import { PageArchetype, siteSchemaSchema } from '@modernizer/schema'
+import type { SiteContact, SiteSchema } from '@modernizer/schema'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -15,13 +15,14 @@ import type { ColorCandidate } from './color-extractor.js'
 import { fetchLinkedCss } from './css-fetcher.js'
 import { imageInventory } from './image-inventory.js'
 import { chooseHeroImage } from './hero-choice.js'
+import { contactInfo, navItems, socialLinks } from './site-content.js'
 import { tidyHomeBlocks } from './tidy-home.js'
 import type { CrawlResult } from '@modernizer/schema'
 
 export interface ExtractOptions {
   outputPath?: string
-  // Brand colors sampled from the rendered home page (buttons, header, links), strongest first
-  renderedColors?: readonly { hex: string; weight: number }[]
+  // Brand colors sampled from the rendered home page (buttons, header, logo, links), most trusted first
+  renderedColors?: readonly { hex: string; weight: number; source?: string }[]
   // Ordering vendor from discovery (e.g. 'Menufy'); a page it renders a menu on becomes a menu page
   orderingVendor?: string
   // Order button target for that menu (the vendor's page often sits on the client's own domain)
@@ -36,6 +37,45 @@ const classifyPage = async (title: string, html: string, index: number, total: n
   return result
 }
 
+const present = (value: string | undefined): string | undefined => value?.trim() || undefined
+
+/** The model's reading of the header and footer, with gaps filled from links and text patterns in the same HTML. */
+export const mergeContact = (fromModel: SiteContact | undefined, fromHtml: SiteContact): SiteContact | undefined => {
+  const phone = present(fromModel?.phone) ?? fromHtml.phone
+  const email = present(fromModel?.email) ?? fromHtml.email
+  const address = present(fromModel?.address) ?? fromHtml.address
+  const hours = present(fromModel?.hours)
+  const license = present(fromModel?.license)
+  const digits = (value: string): string => value.replace(/\D/g, '')
+  const otherPhones = (fromModel?.otherPhones ?? []).filter(({ number }) => digits(number) && digits(number) !== digits(phone ?? ''))
+  const contact: SiteContact = {
+    ...(phone && { phone }),
+    ...(otherPhones.length && { otherPhones }),
+    ...(email && { email }),
+    ...(address && { address }),
+    ...(hours && { hours }),
+    ...(license && { license }),
+    ...(fromHtml.socialLinks?.length && { socialLinks: fromHtml.socialLinks }),
+  }
+  return Object.keys(contact).length ? contact : undefined
+}
+
+/** The top color, plus the logo's second one when the logo is what decided the first. */
+export const renderedBrand = (colors: ExtractOptions['renderedColors'] = []): { primary?: string; secondary?: string } => {
+  const [first, second] = colors
+  return {
+    ...(first && { primary: first.hex }),
+    ...(first?.source === 'logo' && second?.source === 'logo' && { secondary: second.hex }),
+  }
+}
+
+const isRootPath = (url: string): boolean => {
+  try {
+    return new URL(url).pathname === '/'
+  } catch {
+    return false
+  }
+}
 
 export const extract = async (
   crawlResults: CrawlResult[],
@@ -64,11 +104,11 @@ export const extract = async (
   const externalCss = await fetchLinkedCss(
     uniqueResults.map((r) => ({ rawHtml: r.rawHtml, url: r.finalUrl || r.url }))
   )
-  const rendered = (options.renderedColors ?? []).map((c, i): ColorCandidate => ({ label: `rendered-${i === 0 ? 'top' : i + 1}`, hex: c.hex, confidence: 'high' }))
+  const rendered = (options.renderedColors ?? []).map((c, i): ColorCandidate => ({ label: `rendered-${c.source ?? 'page'}-${i + 1}`, hex: c.hex, confidence: 'high' }))
   const colorCandidates = [...rendered, ...extractCandidateColors(uniqueResults, externalCss)]
 
   // --- LLM: site-level data from chrome (1 call) ---
-  const siteData = await extractSiteData(chromeHtml, rootUrl, colorCandidates, rendered[0]?.hex)
+  const siteData = await extractSiteData(chromeHtml, rootUrl, colorCandidates, renderedBrand(options.renderedColors))
 
   // --- LLM: per-page block classification (1 call per page, sequential to respect rate limits) ---
   const pages = []
@@ -91,26 +131,18 @@ export const extract = async (
     pages.push({
       url: result.finalUrl,
       title: menuPage ? 'Menu' : metadata.title,
-      archetype,
+      // The home page often opens with an "our mission" text, which reads as an about page
+      archetype: i === 0 && isRootPath(result.finalUrl) ? PageArchetype.Home : archetype,
       ...(metadata.metaDescription && { metaDescription: metadata.metaDescription }),
       ...(metadata.ogImage && { ogImage: metadata.ogImage }),
       blocks,
     })
   }
 
-  const footerField = (v: string | undefined): v is string =>
-    v != null && v.trim() !== ''
-
-  const footer =
-    footerField(siteData.footerPhone) ||
-    footerField(siteData.footerEmail) ||
-    footerField(siteData.footerAddress)
-      ? {
-          ...(footerField(siteData.footerPhone) && { phone: siteData.footerPhone }),
-          ...(footerField(siteData.footerEmail) && { email: siteData.footerEmail }),
-          ...(footerField(siteData.footerAddress) && { address: siteData.footerAddress }),
-        }
-      : undefined
+  const homePage = { url: rootUrl, rawHtml: first.rawHtml }
+  const footer = mergeContact(siteData.footer, { ...contactInfo(chromeHtml), socialLinks: socialLinks([homePage]) })
+  const nav = siteData.nav.length ? siteData.nav : navItems(homePage)
+  if (!footer?.phone) console.warn('  [warn] no phone number found in the header or footer')
 
   // --- deterministic image inventory, then one vision call to pick the hero photo ---
   const { images, logoUrl } = imageInventory(uniqueResults.map((r) => ({ url: r.finalUrl || r.url, rawHtml: r.rawHtml })))
@@ -128,7 +160,7 @@ export const extract = async (
     ...(logoUrl && { logoUrl }),
     ...(heroImageUrl && { heroImageUrl }),
     ...(images.length > 0 && { images }),
-    nav: siteData.nav,
+    nav,
     ...(footer && { footer }),
     pages,
   }

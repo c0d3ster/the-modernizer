@@ -22,6 +22,17 @@ export interface SiteFooterInfo {
   address?: string
 }
 
+/** Everything the site's chrome says about reaching the business. */
+export interface SiteContact extends SiteFooterInfo {
+  /** Further numbers with the site's own label ("Sales"); `phone` is the main one */
+  otherPhones?: { label?: string; number: string }[]
+  /** Opening hours as the site lists them */
+  hours?: string
+  /** Contractor or business license, as written ("License# 123") */
+  license?: string
+  socialLinks?: { platform: string; url: string }[]
+}
+
 /**
  * Optional knobs for `generateSite` output. Omitted keys use built-in defaults.
  * Add fields here as new layout or copy rules are generalized.
@@ -63,7 +74,7 @@ export interface SiteSchema {
   nav: NavItem[]
   pages: PageSchema[]
   /** Site-wide footer contact block; drives `Footer` props in generated layout. */
-  footer?: SiteFooterInfo
+  footer?: SiteContact
   /** Codegen preferences (does not affect crawl/extract). */
   generator?: SiteGeneratorPreferences
   /** What the business does; picks the generators' design profile. Detected when not set. */

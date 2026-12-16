@@ -43,6 +43,19 @@ export const isSameDomain = (url: string, rootUrl: string): boolean => {
   }
 }
 
+// Hosts shared by many businesses, where following a forwarded domain would crawl everyone's pages
+const SHARED_HOST = /(^|\.)(facebook|instagram|linkedin|twitter|x|tiktok|youtube|yelp|linktr|google|godaddy|sedo|hugedomains|afternic|dan)\.(com|ee)$/
+
+/** The site's real root when the seed URL redirected to another host, or null when it stayed or left for a shared one. */
+export const movedSiteRoot = (seedUrl: string, finalUrl: string): string | null => {
+  if (isSameDomain(finalUrl, seedUrl)) return null
+  try {
+    return SHARED_HOST.test(new URL(unwrapWaybackUrl(finalUrl)).hostname) ? null : finalUrl
+  } catch {
+    return null
+  }
+}
+
 export const isAssetUrl = (url: string): boolean => {
   try {
     const parsed = new URL(url)

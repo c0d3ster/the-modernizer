@@ -6,6 +6,7 @@ import {
   isInfrastructureUrl,
   isNavigableUrl,
   isSameDomain,
+  movedSiteRoot,
   normalizeUrl,
   unwrapWaybackUrl,
 } from './url-utils.js'
@@ -213,6 +214,18 @@ describe('deduplicateUrls', () => {
       'https://EXAMPLE.COM/about',
     ]
     expect(deduplicateUrls(urls)).toHaveLength(1)
+  })
+})
+
+describe('movedSiteRoot', () => {
+  it('follows a domain that forwards to the site\'s real host', () => {
+    expect(movedSiteRoot('https://plumber.com/', 'https://plumber.wordpress.com/')).toBe('https://plumber.wordpress.com/')
+    expect(movedSiteRoot('https://plumber.com/', 'https://www.plumber.com/')).toBe('https://www.plumber.com/')
+  })
+
+  it('stays put on the same host, and never adopts a host many businesses share', () => {
+    expect(movedSiteRoot('https://plumber.com/', 'https://plumber.com/home')).toBeNull()
+    expect(movedSiteRoot('https://plumber.com/', 'https://www.facebook.com/plumber')).toBeNull()
   })
 })
 

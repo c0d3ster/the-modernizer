@@ -1,5 +1,10 @@
+import { compactHtml } from '@modernizer/schema'
+
 import type { LlmTool } from '../llm-client.js'
 import type { ColorCandidate } from '../color-extractor.js'
+
+// The footer comes last, so a cap on the raw HTML used to cut off the phone, address and hours
+const MAX_CHROME_CHARS = 30_000
 
 export const extractSitePrompt = (
   chromeHtml: string,
@@ -40,7 +45,7 @@ Extract the following:
 2. tagline — a short tagline or slogan if present (optional)
 3. nav — the complete navigation tree as an array of { label, url, children? } objects. Resolve relative URLs against the root URL.
 4. brandColors — see color candidates below. For background, prefer a soft warm off-white (e.g. #f4f1ec) over pure #ffffff when the site uses a light page background.
-5. footer — any contact info, address, phone, email, or social links found in the footer
+5. footer — the contact details found in the header or footer: address, email, the main phone (the office or general line), otherPhones for every further number with its label, hours (every day and time listed, as one line), and license (a contractor or business license number, as written)
 
 RULES:
 - For nav URLs, always use absolute URLs.
@@ -48,7 +53,7 @@ RULES:
 ${colorSection}
 
 CHROME HTML:
-${chromeHtml.slice(0, 8000)}
+${compactHtml(chromeHtml).slice(0, MAX_CHROME_CHARS)}
 `.trim()
 }
 
@@ -91,18 +96,20 @@ export const extractSiteTool: LlmTool = {
           phone: { type: 'string' },
           email: { type: 'string' },
           address: { type: 'string' },
-          socialLinks: {
+          otherPhones: {
             type: 'array',
             items: {
               type: 'object',
-              required: ['platform', 'url'],
+              required: ['number'],
               properties: {
-                platform: { type: 'string' },
-                url: { type: 'string' },
+                label: { type: 'string' },
+                number: { type: 'string' },
               },
               additionalProperties: false,
             },
           },
+          hours: { type: 'string' },
+          license: { type: 'string' },
         },
         additionalProperties: false,
       },

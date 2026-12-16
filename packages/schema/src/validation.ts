@@ -224,6 +224,13 @@ export const siteFooterInfoSchema = z.object({
   address: z.string().optional(),
 })
 
+export const siteContactSchema = siteFooterInfoSchema.extend({
+  otherPhones: z.array(z.object({ label: z.string().optional(), number: z.string() })).optional(),
+  hours: z.string().optional(),
+  license: z.string().optional(),
+  socialLinks: z.array(z.object({ platform: z.string(), url: z.string() })).optional(),
+})
+
 export const siteGeneratorPreferencesSchema = z.object({
   navMaxItems: z.number().int().min(1).max(50).optional(),
 })
@@ -251,7 +258,7 @@ export const siteSchemaSchema = z.object({
   images: z.array(siteImageSchema).optional(),
   nav: z.array(navItemSchema),
   pages: z.array(pageSchemaSchema),
-  footer: siteFooterInfoSchema.optional(),
+  footer: siteContactSchema.optional(),
   generator: siteGeneratorPreferencesSchema.optional(),
   vertical: verticalIdSchema.optional(),
 })
