@@ -176,7 +176,7 @@ export const synthesizeGallery = (schema: SiteSchema): SiteSchema => {
     home.blocks.flatMap((b) => (b.type === 'hero' && b.backgroundImageUrl ? [b.backgroundImageUrl] : []))
   )
   const photos = (schema.images ?? [])
-    .filter((i) => i.kind === 'photo' && !used.has(i.url) && i.url !== schema.heroImageUrl && i.url !== schema.logoUrl)
+    .filter((i) => i.kind === 'photo' && !i.isGraphic && !used.has(i.url) && i.url !== schema.heroImageUrl && i.url !== schema.logoUrl)
     .filter((i) => !i.width || Math.max(i.width, i.height ?? 0) >= 400)
     .slice(0, GALLERY_MAX)
   if (photos.length < GALLERY_MIN) return schema
@@ -184,7 +184,7 @@ export const synthesizeGallery = (schema: SiteSchema): SiteSchema => {
   const gallery: ImageGalleryBlock = {
     type: 'image_gallery',
     heading: 'A look around',
-    images: photos.map((p) => ({ url: p.url, ...(p.alt && { alt: p.alt }) })),
+    images: photos.map((p) => ({ url: p.url, ...((p.description ?? p.alt) && { alt: p.description ?? p.alt }) })),
   }
   const closing = home.blocks.findIndex((b, i) => i > 0 && (b.type === 'cta' || b.type === 'contact_info'))
   const at = closing === -1 ? home.blocks.length : closing

@@ -258,7 +258,7 @@ export const siteSchemaSchema = z.object({
   faviconUrl: z.string().optional(),
   logoUrl: z.string().optional(),
   heroImageUrl: z.string().optional(),
-  images: z.array(siteImageSchema).optional(),
+  images: z.array(siteImageSchema.extend({ description: z.string().optional(), isGraphic: z.boolean().optional() })).optional(),
   nav: z.array(navItemSchema),
   pages: z.array(pageSchemaSchema),
   footer: siteContactSchema.optional(),
