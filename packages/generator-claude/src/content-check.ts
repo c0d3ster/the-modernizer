@@ -1,4 +1,4 @@
-import { decodeEntities, htmlToText } from '@modernizer/schema'
+import { decodeEntities, htmlToText, imageKey } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 import ts from 'typescript'
 
@@ -13,39 +13,62 @@ const stringsOf = (value: unknown): string[] => {
 const normalize = (text: string): string => decodeEntities(text).toLowerCase().replace(/['’‘]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
 
 // Country code and trunk zero vary between how a site writes a number and how a link does ("020 7946 0958"
-// and "tel:+442079460958"), so numbers compare by their digits minus leading zeros, matching on the tail
+// and "tel:+442079460958"), so numbers compare by their digits minus leading zeros
 const phoneKey = (text: string): string => text.replace(/\D/g, '').replace(/^0+/, '')
 const MIN_PHONE_DIGITS = 7
-const MAX_PHONE_DIGITS = 15
+// A country code is up to three digits; what is left must still look like a whole national number
+const MAX_COUNTRY_CODE = 3
+const MIN_NATIONAL_DIGITS = 9
 
 export interface SiteFacts {
   text: string
+  /** Digits of every number-like run on the site (a run may hold several numbers: "(540) 555-1111 (540) 555-2222") */
   phones: ReadonlySet<string>
-  /** Files that must be shown whole, without their query string */
+  /** Emergency and service numbers (911, 988), which are matched exactly */
+  shortNumbers: ReadonlySet<string>
+  /** Files that must be shown whole, resize parameters aside */
   graphics: readonly string[]
 }
 
-const withoutQuery = (url: string): string => url.split('?')[0] ?? url
-
 const hasPhone = (facts: SiteFacts, number: string): boolean => {
+  const digits = number.replace(/\D/g, '')
+  if (digits.length < MIN_PHONE_DIGITS) return facts.shortNumbers.has(digits)
   const key = phoneKey(number)
-  return [...facts.phones].some((known) => {
-    const [shorter, longer] = key.length <= known.length ? [key, known] : [known, key]
-    return shorter.length >= MIN_PHONE_DIGITS && longer.endsWith(shorter)
-  })
+  const runs = [...facts.phones]
+  for (let codeLength = 0; codeLength <= MAX_COUNTRY_CODE; codeLength++) {
+    const national = key.slice(codeLength)
+    if (national.length < (codeLength ? MIN_NATIONAL_DIGITS : MIN_PHONE_DIGITS)) break
+    if (runs.some((run) => run.includes(national))) return true
+  }
+  return false
 }
 
-// Any run of digits with phone punctuation, in any national format
+// Any run of digits with phone punctuation, in any national format. Spaces and brackets can join two numbers into one run.
 const PHONE = /\+?\(?\d[\d\s().-]{5,}\d/g
+// "1-800-GOT-JUNK": letters stand for keypad digits
+const VANITY = /(?<![\w])(?:\+?1[\s.-]*)?\(?\d{3}\)?[\s.-]*[a-z\d]{3}[\s.-]*[a-z\d]{4}(?![a-z\d])/gi
+const KEYPAD: Readonly<Record<string, string>> = { a: '2', b: '2', c: '2', d: '3', e: '3', f: '3', g: '4', h: '4', i: '4', j: '5', k: '5', l: '5', m: '6', n: '6', o: '6', p: '7', q: '7', r: '7', s: '7', t: '8', u: '8', v: '8', w: '9', x: '9', y: '9', z: '9' }
 
-const phonesIn = (text: string): string[] =>
-  [...text.matchAll(PHONE)].map(([phone]) => phoneKey(phone)).filter((key) => key.length >= MIN_PHONE_DIGITS && key.length <= MAX_PHONE_DIGITS)
+const phonesIn = (text: string): string[] => [
+  ...[...text.matchAll(PHONE)].map(([phone]) => phoneKey(phone)),
+  ...[...text.matchAll(VANITY)]
+    .map(([vanity]) => vanity)
+    .filter((vanity) => /[a-z]/i.test(vanity))
+    .map((vanity) => phoneKey(vanity.replace(/[a-z]/gi, (letter) => KEYPAD[letter.toLowerCase()] ?? ''))),
+].filter((key) => key.length >= MIN_PHONE_DIGITS)
+
+// 911, 988: standalone short numbers, and any short tel: link the site has
+const SHORT_NUMBER = /(?<![\d+\-.$])\d{3,6}(?![\d-])/g
+const shortNumbersIn = (text: string): string[] => [
+  ...[...text.matchAll(SHORT_NUMBER)].map(([digits]) => digits),
+  ...[...text.matchAll(/tel:\s*\+?(\d{3,6})(?![\d\s().-])/gi)].flatMap(([, digits]) => (digits ? [digits] : [])),
+]
 
 const contactNumbers = (schema: SiteSchema): string[] => [
   schema.footer?.phone,
   ...(schema.footer?.otherPhones ?? []).map(({ number }) => number),
   ...schema.pages.flatMap((page) => page.blocks.map((block) => (block.type === 'contact_info' ? block.phone : undefined))),
-].flatMap((number) => (number ? [phoneKey(number)] : [])).filter((key) => key.length >= MIN_PHONE_DIGITS && key.length <= MAX_PHONE_DIGITS)
+].flatMap((number) => (number ? [phoneKey(number)] : [])).filter((key) => key.length >= MIN_PHONE_DIGITS)
 
 /** Everything the original site says, in a form generated text can be checked against. */
 export const siteFacts = (schema: SiteSchema): SiteFacts => {
@@ -55,7 +78,8 @@ export const siteFacts = (schema: SiteSchema): SiteFacts => {
     text: ` ${strings.map(normalize).join(' ')} `,
     // From the raw strings, so a tel: link's number counts even when its link text is "Call sales"
     phones: new Set([...raw.flatMap(phonesIn), ...strings.flatMap(phonesIn), ...contactNumbers(schema)]),
-    graphics: (schema.images ?? []).filter((i) => i.isGraphic).map((i) => withoutQuery(i.url)),
+    shortNumbers: new Set([...raw.flatMap(shortNumbersIn), ...strings.flatMap(shortNumbersIn)]),
+    graphics: (schema.images ?? []).filter((i) => i.isGraphic).map((i) => imageKey(i.url)),
   }
 }
 
@@ -70,13 +94,21 @@ const isFromSite = (quote: string, facts: SiteFacts): boolean =>
   // An ellipsis marks words cut from the original, so each part is checked on its own
   quote.split(/…|\.{3}|&hellip;/).map(normalize).filter((part) => part.split(' ').length >= 3).every((part) => facts.text.includes(` ${part} `))
 
-const literalsIn = (node: ts.Node): string[] => {
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text]
-  const found: string[] = []
-  ts.forEachChild(node, (child) => {
-    found.push(...literalsIn(child))
-  })
-  return found
+// Properties of a testimonial object that hold pictures, links or styling, never the words
+const NON_TEXT_PROPERTY = /^(class|classname|id|key|image|img|src|href|url|link|avatar|photo|icon|style)$/i
+
+/**
+ * The strings in literal data: arrays and objects of text. Components, JSX attributes and functions are code, not what
+ * a customer said, and a quote is never one word with no spaces (a URL or class name).
+ */
+const dataStrings = (node: ts.Node): string[] => {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return /\s/.test(node.text.trim()) ? [node.text] : []
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return dataStrings(node.expression)
+  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(dataStrings)
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.flatMap((p) => (ts.isPropertyAssignment(p) && !NON_TEXT_PROPERTY.test(nameText(p.name) ?? '') ? dataStrings(p.initializer) : []))
+  }
+  return []
 }
 
 const nameText = (name: ts.PropertyName | ts.BindingName): string | undefined =>
@@ -95,26 +127,37 @@ const jsxText = (node: ts.Node, source: ts.SourceFile): string => {
   return ' '
 }
 
+/** What a blockquote says, one entry per paragraph, so a name line beside the quote ("Jane D., Google review") isn't joined to it. */
+const blockquoteParts = (node: ts.JsxElement, source: ts.SourceFile): string[] => {
+  const loose: string[] = []
+  const parts: string[] = []
+  for (const child of node.children) {
+    if (ts.isJsxElement(child) || ts.isJsxFragment(child)) parts.push(jsxText(child, source))
+    else loose.push(jsxText(child, source))
+  }
+  return [loose.join(' '), ...parts]
+}
+
 const quotesIn = (path: string, content: string): string[] => {
   const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
   const quotes: string[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAssignment(node) || ts.isVariableDeclaration(node)) {
       const key = nameText(node.name)
-      if (key && node.initializer && QUOTE_PROPERTY.test(key)) quotes.push(...literalsIn(node.initializer))
+      if (key && node.initializer && QUOTE_PROPERTY.test(key)) quotes.push(...dataStrings(node.initializer))
     }
     if (ts.isObjectLiteralExpression(node)) {
       const names = node.properties.flatMap((p) => (ts.isPropertyAssignment(p) ? [nameText(p.name) ?? ''] : []))
       // A customer's name beside long text: that text is what they said, whatever the property is called
       if (names.some((name) => AUTHOR_PROPERTY.test(name))) {
         for (const p of node.properties) {
-          if (ts.isPropertyAssignment(p) && !AUTHOR_PROPERTY.test(nameText(p.name) ?? '')) quotes.push(...literalsIn(p.initializer))
+          if (ts.isPropertyAssignment(p) && !AUTHOR_PROPERTY.test(nameText(p.name) ?? '') && !NON_TEXT_PROPERTY.test(nameText(p.name) ?? '')) quotes.push(...dataStrings(p.initializer))
         }
       }
     }
     if (ts.isJsxText(node)) quotes.push(...[...decodeEntities(node.text).matchAll(/[“"]([^”"]+)[”"]/g)].flatMap(([, quote]) => (quote ? [quote] : [])))
     if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === 'blockquote') {
-      quotes.push(htmlToText(jsxText(node, source).replace(/\{[^{}]*\}/g, ' ')))
+      quotes.push(...blockquoteParts(node, source).map((part) => htmlToText(part.replace(/\{[^{}]*\}/g, ' '))))
     }
     ts.forEachChild(node, visit)
   }
@@ -151,14 +194,26 @@ const telLinksIn = (path: string, content: string): TelLink[] => {
   return links
 }
 
+/** Every string literal under a node, such as the URLs in an image's attributes. */
+const literalsIn = (node: ts.Node): string[] => {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text]
+  const found: string[] = []
+  ts.forEachChild(node, (child) => {
+    found.push(...literalsIn(child))
+  })
+  return found
+}
+
 /** Graphics placed with object-cover, which cuts their text off ("TACEY PLUMBING L"). */
 const croppedGraphics = (path: string, content: string, graphics: readonly string[]): string[] => {
   const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
   const cropped = new Set<string>()
   const visit = (node: ts.Node): void => {
     if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
-      const text = node.getText(source)
-      if (/\bobject-cover\b/.test(text)) graphics.filter((url) => text.includes(url)).forEach((url) => cropped.add(url))
+      if (/\bobject-cover\b/.test(node.getText(source))) {
+        const shown = new Set(literalsIn(node).flatMap((text) => text.split(/[\s,]+/)).map(imageKey))
+        graphics.filter((url) => shown.has(url)).forEach((url) => cropped.add(url))
+      }
     }
     ts.forEachChild(node, visit)
   }

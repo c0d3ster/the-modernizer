@@ -47,10 +47,25 @@ describe('buildLovablePrompt', () => {
     expect(brief).toContain('https://plumber.test/b.jpg')
   })
 
-  it('keeps a menu-heavy site under the prompt limit', () => {
+  it('keeps a menu-heavy site under the prompt limit by dropping other copy, never cutting a menu', () => {
     const items = Array.from({ length: 400 }, (_, i) => ({ name: `Item ${i} ${'x'.repeat(40)}`, price: '$9' }))
     const menuPage = (name: string): PageSchema => ({ ...page(name, ''), blocks: [{ type: 'menu', categories: [{ name: 'All', items }] }] })
-    const brief = buildLovablePrompt(site([page('about', 'word '.repeat(5000)), menuPage('menu'), menuPage('lunch')]))
+    const brief = buildLovablePrompt(site([page('about', 'word '.repeat(5000)), menuPage('menu')]))
     expect(brief.length).toBeLessThan(50_000)
+    expect(brief).toContain('Item 399 ')
+  })
+
+  it('fails with a clear error when menus alone are too long', () => {
+    const items = Array.from({ length: 400 }, (_, i) => ({ name: `Item ${i} ${'x'.repeat(40)}`, price: '$9' }))
+    const menuPage = (name: string): PageSchema => ({ ...page(name, ''), blocks: [{ type: 'menu', categories: [{ name: 'All', items }] }] })
+    expect(() => buildLovablePrompt(site([menuPage('menu'), menuPage('lunch')]))).toThrow('Prompt too long')
+  })
+
+  it('lists a script-served photo whose sibling (same script, other id) is already printed', () => {
+    const generic: PageSchema = { ...page('gallery', ''), blocks: [{ type: 'image_gallery', images: [{ url: 'https://plumber.test/image.php?id=1&w=300' }] }] }
+    const images = [1, 2].map((n, order) => ({ url: `https://plumber.test/image.php?id=${n}`, kind: 'photo' as const, pageUrl: generic.url, order }))
+    const brief = buildLovablePrompt({ ...site([generic]), images })
+    expect(brief).toContain('image.php?id=2')
+    expect(brief.split('photos on this page')[1]).not.toContain('id=1')
   })
 })

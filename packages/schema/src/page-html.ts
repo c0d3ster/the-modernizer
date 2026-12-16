@@ -21,7 +21,8 @@ export const PLATFORM_CHROME_SELECTOR = [
 
 const DROPPED_ELEMENTS = /<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi
 const TAG = /<(\/?)([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi
-const KEPT_ATTRIBUTE = /\b(href|src|alt|title)\s*=\s*("[^"]*"|'[^']*')/gi
+// What a form needs to be understood (its fields' labels and where it posts); not data-* lookalikes
+const KEPT_ATTRIBUTE = /(?<![\w-])(href|src|alt|title|type|placeholder|value|aria-label|action)\s*=\s*("[^"]*"|'[^']*')/gi
 
 /**
  * HTML cut down to what a model needs: text, structure, links and images. Platform markup is mostly
@@ -35,6 +36,8 @@ export const compactHtml = (html: string): string =>
       const tag = name.toLowerCase()
       if (tag === 'div' || tag === 'span') return ' '
       if (close) return `</${tag}>`
+      // Hidden inputs hold tokens and nonces: long, and nothing a reader sees
+      if (tag === 'input' && /(?<![\w-])type\s*=\s*["']?hidden\b/i.test(attributes)) return ''
       const kept = [...attributes.matchAll(KEPT_ATTRIBUTE)].filter(([, , value]) => value && value.length > 2 && !/^["']data:/i.test(value)).map(([attribute]) => attribute)
       return `<${[tag, ...kept].join(' ')}>`
     })
