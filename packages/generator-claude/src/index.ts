@@ -12,6 +12,7 @@ import {
   resolvePalette,
 } from '@modernizer/generator-config'
 import { copyDeterministicComponents } from './component-copier.js'
+import { contentErrors, siteFacts } from './content-check.js'
 import { callClaudeForFiles, costForUsage, getUsageTotals, resetUsageTotals, type GeneratedFile } from './llm-client.js'
 import { mapWithConcurrency } from './concurrency.js'
 import { buildShellPrompt } from './prompts/shell-prompt.js'
@@ -38,7 +39,9 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   // The shell call runs first (not alongside the page calls) for two reasons: it decides the
   // design system (spacing/card/heading/button conventions — see design-system.ts) that every
   // page call below needs, and it warms its own cache_control entry before anything else fires.
-  const shellResult = await callClaudeForFiles(buildShellPrompt(schema), 'shell', verbose)
+  const facts = siteFacts(schema)
+  const callOptions = { verbose, check: (files: readonly GeneratedFile[]): string[] => contentErrors(files, facts) }
+  const shellResult = await callClaudeForFiles(buildShellPrompt(schema), 'shell', callOptions)
   const { spec: designSystemSpec, files: shellFiles, validationError } = extractDesignSystemSpec(shellResult)
 
   if (verbose) {
@@ -58,10 +61,10 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   const [firstPage, ...restPages] = schema.pages
   let pageFiles: GeneratedFile[] = []
   if (firstPage) {
-    const firstPageFiles = await callClaudeForFiles(buildPagePrompt(schema, firstPage, designSystemSpec), firstPage.title, verbose)
+    const firstPageFiles = await callClaudeForFiles(buildPagePrompt(schema, firstPage, designSystemSpec), firstPage.title, callOptions)
     const restPageFiles = (
       await mapWithConcurrency(restPages, PAGE_CONCURRENCY, (page) =>
-        callClaudeForFiles(buildPagePrompt(schema, page, designSystemSpec), page.title, verbose)
+        callClaudeForFiles(buildPagePrompt(schema, page, designSystemSpec), page.title, callOptions)
       )
     ).flat()
     pageFiles = [...firstPageFiles, ...restPageFiles]
