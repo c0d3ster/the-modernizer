@@ -89,4 +89,47 @@ describe('contentErrors', () => {
     expect(check(`const services = [{ name: 'Drains', description: '${fake}' }]`)).toEqual([])
     expect(check(`const a = { paragraphs: ['${fake}'] }`)).toEqual([])
   })
+
+  it('does not read class names or image URLs in testimonial code as quotes', () => {
+    expect(check('const Testimonials = () => (<section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8"><h2>Kind words</h2></section>)')).toEqual([])
+    expect(check(`const reviews = [{ quote: "Top notch service, fast, and very skilled.", image: "https://plumber.test/people/jane-doe-portrait-large.jpg", className: "mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8" }]`)).toEqual([])
+    const fake = 'Stacey did an amazing job and I would recommend them to anyone'
+    expect(check(`const reviews = [{ quote: "${fake}", image: "/a.jpg" }]`)).toHaveLength(1)
+  })
+
+  it('accepts short service numbers the site shows, and reports invented ones', () => {
+    const crisis: SiteSchema = { ...schema, pages: [{ ...schema.pages[0]!, blocks: [{ type: 'generic_section', rawHtml: '<p>In a crisis call <a href="tel:988">988</a> or 911.</p>' }] }] }
+    const run = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(crisis))
+    expect(run('const a = <a href="tel:988">Call</a>')).toEqual([])
+    expect(run('const a = <a href="tel:911">Call</a>')).toEqual([])
+    expect(run('const a = <a href="tel:5551">Call</a>')).toHaveLength(1)
+    expect(run('const a = <a href="tel:411">Call</a>')).toHaveLength(1)
+  })
+
+  it('finds each number when a text holds several', () => {
+    const many: SiteSchema = { ...schema, footer: undefined, pages: [{ ...schema.pages[0]!, blocks: [{ type: 'generic_section', rawHtml: '<p>Office (540) 555-1111 (540) 555-2222. Open 540-555-3333 24/7</p>' }] }] }
+    const run = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(many))
+    for (const number of ['5405551111', '5405552222', '5405553333']) expect(run(`const a = <a href="tel:${number}">Call</a>`)).toEqual([])
+    expect(run('const a = <a href="tel:5405554444">Call</a>')).toHaveLength(1)
+    expect(run('const a = <a href="tel:9995551111">Call</a>')).toHaveLength(1)
+  })
+
+  it('matches vanity numbers by their keypad digits', () => {
+    const vanity: SiteSchema = { ...schema, footer: undefined, pages: [{ ...schema.pages[0]!, blocks: [{ type: 'generic_section', rawHtml: '<p>Call 1-800-GOT-JUNK today</p>' }] }] }
+    const run = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(vanity))
+    expect(run('const a = <a href="tel:18004685865">Call</a>')).toEqual([])
+    expect(run('const a = <a href="tel:18004685866">Call</a>')).toHaveLength(1)
+  })
+
+  it('checks each paragraph of a blockquote apart, so the name line is not part of the quote', () => {
+    expect(check('const a = <blockquote><p>Top notch service, fast, and very skilled.</p><p>Jane D., Google review</p></blockquote>')).toEqual([])
+    expect(check('const a = <blockquote><p>Top notch service, fast, and very skilled.</p><p>Stacey did an amazing job and I would recommend them</p></blockquote>')).toHaveLength(1)
+  })
+
+  it('tells script-served photos apart but ignores resize parameters', () => {
+    const scripted: SiteSchema = { ...schema, images: [{ url: 'https://plumber.test/image.php?id=1', kind: 'photo', isGraphic: true, pageUrl: 'https://plumber.test/', order: 0 }] }
+    const run = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(scripted))
+    expect(run('const a = <Image src="https://plumber.test/image.php?id=2" className="object-cover" />')).toEqual([])
+    expect(run('const a = <Image src="https://plumber.test/image.php?id=1&w=800" className="object-cover" />')).toHaveLength(1)
+  })
 })

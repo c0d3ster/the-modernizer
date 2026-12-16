@@ -12,6 +12,13 @@ describe('compactHtml', () => {
   })
 })
 
+describe('compactHtml forms', () => {
+  it('keeps what a form field says and drops hidden tokens', () => {
+    const form = '<form action="/subscribe" class="f"><input type="hidden" name="nonce" value="abc123longtoken"><input type="email" placeholder="Your email" data-type="x"><input type="submit" value="Join" aria-label="Join the list"></form>'
+    expect(compactHtml(form)).toBe('<form action="/subscribe"><input type="email" placeholder="Your email"><input type="submit" value="Join" aria-label="Join the list"></form>')
+  })
+})
+
 describe('htmlToText', () => {
   it('returns decoded visible text', () => {
     expect(htmlToText(HTML)).toBe(`${QUOTE} ’25 & on`)

@@ -1,4 +1,4 @@
-import { htmlToText } from '@modernizer/schema'
+import { htmlToText, imageKey } from '@modernizer/schema'
 import type { ContentBlock, MenuBlock, PageSchema, SiteSchema } from '@modernizer/schema'
 
 // The menu in full: the original is drawn by the ordering vendor's script, so Lovable can't read it
@@ -60,7 +60,8 @@ const describePage = (page: PageSchema, schema: SiteSchema): string => {
   const blocks = page.blocks.map(describeBlock)
   // Only what the brief prints counts as shown: background, avatar and icon URLs and img tags aren't
   const shown = blocks.join('\n')
-  const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.pageUrl === page.url && !shown.includes(i.url.split('?')[0] ?? i.url))
+  const shownKeys = new Set((shown.match(/https?:\/\/[^\s"'()<>]+/g) ?? []).map(imageKey))
+  const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.pageUrl === page.url && !shownKeys.has(imageKey(i.url)))
   return [
     pageHeading(page),
     ...blocks,
@@ -72,7 +73,8 @@ const outlinePage = (page: PageSchema): string => [pageHeading(page), ...page.bl
 
 // Claude repeats the whole brief to Lovable word for word, so every character costs time
 const CONTENT_BUDGET = 30_000
-// Menus print in full even in an outline, so a menu-heavy site can pass the budget; this keeps the brief under the prompt limit
+// Menus print in full even in an outline, so a menu-heavy site can pass the budget. A menu is never cut (the original
+// can't show it, its items are drawn by a script), so past this limit the brief fails instead
 const PAGES_HARD_CAP = 40_000
 
 /** Pages in full until the budget runs out; later ones as an outline that points at the original. */
@@ -90,8 +92,8 @@ const describePages = (schema: SiteSchema): string => {
       return full
     })
     .join('\n\n')
-  if (text.length <= PAGES_HARD_CAP) return text
-  return `${text.slice(0, text.lastIndexOf('\n', PAGES_HARD_CAP))}\n\n  (more pages and copy: take them from the original site)`
+  if (text.length > PAGES_HARD_CAP) throw new Error(`Prompt too long (${text.length} chars of pages, menus included in full). Use --max-pages to crawl fewer pages.`)
+  return text
 }
 
 const describeContact = ({ footer, pages }: SiteSchema): string => {
