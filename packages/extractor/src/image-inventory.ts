@@ -12,6 +12,9 @@ interface PageHtml {
 const LOGO_HINT = /logo|brand-mark|site-mark/i
 export const isNamedLogo = (url: string): boolean => LOGO_HINT.test(url)
 const ICON_HINT = /icon|favicon|sprite|badge|arrow|chevron|star|social|facebook|instagram|twitter|youtube|linkedin|yelp|google-review/i
+// A social network's icon carries its name or sits in a link to it, and is never the site's logo
+const NETWORK_HINT = /facebook|instagram|twitter|linkedin|youtube|tiktok|yelp|pinterest|nextdoor/i
+const NETWORK_LINK = /(^|\.)(facebook|fb|instagram|twitter|x|linkedin|youtube|youtu|tiktok|yelp|pinterest|nextdoor)\.(com|be|me)$/i
 const ICON_MAX_PX = 128
 const MAX_IMAGES = 60
 const HEADER_SCOPE = 'header, nav, [role=banner], [id*=header i], [class*=header i]'
@@ -63,6 +66,15 @@ const resolve = (src: string, pageUrl: string): string | null => {
   }
 }
 
+const isSocialLink = (href: string | undefined, pageUrl: string): boolean => {
+  if (!href) return false
+  try {
+    return NETWORK_LINK.test(new URL(href, pageUrl).hostname)
+  } catch {
+    return false
+  }
+}
+
 const isHomeLink = (href: string | undefined, pageUrl: string): boolean => {
   if (!href) return false
   try {
@@ -81,10 +93,13 @@ interface Candidate {
   height?: number
   inHeader: boolean
   linksHome: boolean
+  social?: boolean
 }
 
 const classify = (c: Candidate, url: string, headerImagesBefore: number): SiteImageKind => {
   const text = `${url} ${c.alt} ${c.hints}`
+  const network = c.social || NETWORK_HINT.test(text)
+  if (network && (c.inHeader || LOGO_HINT.test(text))) return 'icon'
   if (LOGO_HINT.test(text)) return 'logo'
   // The first image in the header, or one linking home, is the logo on almost every small-business site
   if (c.inHeader && (c.linksHome || headerImagesBefore === 0) && !/\.svg(\?|$)/i.test(url) === !ICON_HINT.test(text)) return 'logo'
@@ -117,6 +132,7 @@ export const pageImages = ({ url: pageUrl, rawHtml }: PageHtml): SiteImage[] => 
       height: toNumber(el.attr('height')),
       inHeader: el.closest(HEADER_SCOPE).length > 0,
       linksHome: isHomeLink(anchor.attr('href'), pageUrl),
+      social: isSocialLink(anchor.attr('href'), pageUrl),
     })
   })
 

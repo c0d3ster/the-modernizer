@@ -1,4 +1,4 @@
-import { navItemSchema, brandColorsSchema, siteContactSchema } from '@modernizer/schema'
+import { navItemSchema, brandColorsSchema } from '@modernizer/schema'
 import type { NavItem, BrandColors, BrandOptions, SiteContact } from '@modernizer/schema'
 import { z } from 'zod'
 
@@ -7,7 +7,27 @@ import { extractSitePrompt, extractSiteTool } from './prompts/extract-site.js'
 import type { ColorCandidate } from './color-extractor.js'
 import { withoutNulls } from './llm-output.js'
 
-const siteExtractionResponseSchema = z.object({
+// Contact details are optional extras: a bad one is dropped instead of failing the whole extraction
+const optionalText = z.string().optional().catch(undefined)
+const phoneEntrySchema = z.object({ label: z.string().optional().catch(undefined), number: z.string() })
+const footerSchema = z.object({
+  phone: optionalText,
+  email: optionalText,
+  address: optionalText,
+  otherPhones: z
+    .array(z.unknown())
+    .transform((entries) => entries.flatMap((entry) => {
+      const parsed = phoneEntrySchema.safeParse(entry)
+      return parsed.success ? [parsed.data] : []
+    }))
+    .optional()
+    .catch(undefined),
+  // Hours sometimes come back as a list of lines
+  hours: z.preprocess((v) => (Array.isArray(v) ? v.filter((line) => typeof line === 'string').join('; ') : v), z.string().optional()).catch(undefined),
+  license: optionalText,
+})
+
+export const siteExtractionResponseSchema = z.object({
   siteName: z.string(),
   tagline: z.string().optional(),
   // An object with no primary color counts as no colors, so the candidate fallback below applies
@@ -18,7 +38,7 @@ const siteExtractionResponseSchema = z.object({
   brandSource: z.enum(['site', 'logo']).optional().catch(undefined),
   nav: z.array(navItemSchema),
   // Social links are read from the HTML instead (see assembler.ts)
-  footer: siteContactSchema.omit({ socialLinks: true }).optional(),
+  footer: footerSchema.optional().catch(undefined),
 })
 
 export interface SiteExtractionResult {

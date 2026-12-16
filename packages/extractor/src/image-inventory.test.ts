@@ -90,3 +90,11 @@ describe('hero choice', () => {
     expect(heroCandidates([a, b, logo], home)).toEqual([a])
   })
 })
+
+describe('logo choice and social icons', () => {
+  it('skips a social icon that comes before the real logo', () => {
+    const html = `<header><a href="https://facebook.com/acme"><img src="/facebook-logo.png" width="300" height="300"></a><a href="/"><img src="/acme.png" width="200" height="80"></a></header>`
+    const { logoUrl } = imageInventory([{ url: 'https://acme.test/', rawHtml: html }])
+    expect(logoUrl).toBe('https://acme.test/acme.png')
+  })
+})
