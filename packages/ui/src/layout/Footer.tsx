@@ -2,6 +2,7 @@ import type { NavItem } from '@modernizer/schema'
 import { Separator } from '../shadcn/separator'
 import { cn } from '../lib/cn'
 import { container } from '../styles/tokens'
+import { SiteCredit } from './SiteCredit'
 
 interface FooterProps {
   siteName: string
@@ -51,7 +52,7 @@ export const Footer = ({ siteName, nav, phone, email, address }: FooterProps): R
 
   return (
     <footer className="border-t bg-muted/40">
-      <div className={cn(container, 'py-12')}>
+      <div className={cn(container, 'pb-4 pt-12')}>
         <div className="grid gap-10 lg:grid-cols-[1fr_auto] lg:items-start lg:gap-12">
           <div>
             <p className="font-bold">{siteName}</p>
@@ -95,6 +96,7 @@ export const Footer = ({ siteName, nav, phone, email, address }: FooterProps): R
         <Separator className="my-8" />
         <p className="text-center text-xs text-muted-foreground">© {year} {siteName}. All rights reserved.</p>
       </div>
+      <SiteCredit />
     </footer>
   )
 }

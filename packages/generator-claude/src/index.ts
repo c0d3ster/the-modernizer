@@ -19,6 +19,7 @@ import { buildShellPrompt } from './prompts/shell-prompt.js'
 import { buildPagePrompt } from './prompts/page-prompt.js'
 import { fillMissingHeroImages } from './hero-image.js'
 import { isHomePage } from './route-utils.js'
+import { addSiteCredit, footerErrors } from './site-credit.js'
 import { extractDesignSystemSpec } from './design-system.js'
 import { profileFor, verticalOf } from '@modernizer/design-guide'
 import { demoteMainLandmark, generateClaudeLayout } from './layout.js'
@@ -42,7 +43,10 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   // page call below needs, and it warms its own cache_control entry before anything else fires.
   const facts = siteFacts(schema)
   const callOptions = { verbose, check: (files: readonly GeneratedFile[]): string[] => contentErrors(files, facts) }
-  const shellResult = await callClaudeForFiles(buildShellPrompt(schema), 'shell', callOptions)
+  const shellResult = await callClaudeForFiles(buildShellPrompt(schema), 'shell', {
+    verbose,
+    check: (files) => [...contentErrors(files, facts), ...footerErrors(files)],
+  })
   const { spec: designSystemSpec, files: shellFiles, validationError } = extractDesignSystemSpec(shellResult)
 
   if (verbose) {
@@ -75,7 +79,7 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   }
 
   // The layout supplies the one <main> landmark, so pages don't add their own
-  const claudeFiles: GeneratedFile[] = [...shellFiles, ...pageFiles.map((f) => (f.path.endsWith('page.tsx') ? { ...f, content: demoteMainLandmark(f.content) } : f))]
+  const claudeFiles: GeneratedFile[] = [...addSiteCredit(shellFiles), ...pageFiles.map((f) => (f.path.endsWith('page.tsx') ? { ...f, content: demoteMainLandmark(f.content) } : f))]
   const theme = profileFor(verticalOf(schema)).theme
 
   const deterministicComponents = await copyDeterministicComponents({ uppercaseHeadings: /^- Section heading:.*\buppercase\b/m.test(designSystemSpec) })
