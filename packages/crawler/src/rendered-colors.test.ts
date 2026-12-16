@@ -32,4 +32,11 @@ describe('orderSamples', () => {
     expect(orderSamples([link, button], logo).map((c) => c.source)).toEqual(['fill', 'logo', 'link'])
     expect(orderSamples([link, { ...button, weight: 300 }], logo).map((c) => c.source)).toEqual(['logo', 'link'])
   })
+
+  it('keeps the logo\'s own colors when buttons use the same one', () => {
+    const button = { r: 24, g: 144, b: 208, source: 'fill' as const, weight: 5000 }
+    const both = [{ hex: '#1890d0', source: 'logo' as const, weight: 2 }, { hex: '#f0a000', source: 'logo' as const, weight: 1 }]
+    const ordered = orderSamples([button], both)
+    expect(ordered.filter((c) => c.source === 'logo').map((c) => c.hex)).toEqual(['#1890d0', '#f0a000'])
+  })
 })
