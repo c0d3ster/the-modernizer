@@ -57,11 +57,13 @@ const describeBlock = (block: ContentBlock): string => [outlineBlock(block), ...
 const pageHeading = (page: PageSchema): string => `  ${page.title} (${page.archetype}, ${page.url}):`
 
 const describePage = (page: PageSchema, schema: SiteSchema): string => {
-  const shown = JSON.stringify(page.blocks)
+  const blocks = page.blocks.map(describeBlock)
+  // Only what the brief prints counts as shown: background, avatar and icon URLs and img tags aren't
+  const shown = blocks.join('\n')
   const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.pageUrl === page.url && !shown.includes(i.url.split('?')[0] ?? i.url))
   return [
     pageHeading(page),
-    ...page.blocks.map(describeBlock),
+    ...blocks,
     ...(photos.length ? ['    - photos on this page:', ...photos.map((p) => `      - ${p.url}${p.alt ? ` (${p.alt})` : ''}`)] : []),
   ].join('\n')
 }
@@ -70,18 +72,26 @@ const outlinePage = (page: PageSchema): string => [pageHeading(page), ...page.bl
 
 // Claude repeats the whole brief to Lovable word for word, so every character costs time
 const CONTENT_BUDGET = 30_000
+// Menus print in full even in an outline, so a menu-heavy site can pass the budget; this keeps the brief under the prompt limit
+const PAGES_HARD_CAP = 40_000
 
 /** Pages in full until the budget runs out; later ones as an outline that points at the original. */
 const describePages = (schema: SiteSchema): string => {
-  let used = 0
-  return schema.pages
-    .map((page) => {
+  // Every page costs at least its outline (menus included), so that is reserved before any page gets its full copy
+  const outlines = schema.pages.map(outlinePage)
+  let used = outlines.reduce((sum, outline) => sum + outline.length, 0)
+  const text = schema.pages
+    .map((page, i) => {
+      const outline = outlines[i] ?? outlinePage(page)
       const full = describePage(page, schema)
-      if (used + full.length > CONTENT_BUDGET) return outlinePage(page)
-      used += full.length
+      const extra = full.length - outline.length
+      if (used + extra > CONTENT_BUDGET) return outline
+      used += extra
       return full
     })
     .join('\n\n')
+  if (text.length <= PAGES_HARD_CAP) return text
+  return `${text.slice(0, text.lastIndexOf('\n', PAGES_HARD_CAP))}\n\n  (more pages and copy: take them from the original site)`
 }
 
 const describeContact = ({ footer, pages }: SiteSchema): string => {
