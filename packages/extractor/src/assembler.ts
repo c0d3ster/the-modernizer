@@ -19,7 +19,7 @@ import { imageInventory, isNamedLogo } from './image-inventory.js'
 import { describeImages } from './describe-images.js'
 import { chooseHeroImage } from './hero-choice.js'
 import { contactInfo, navItems, socialLinks } from './site-content.js'
-import { tidyHomeBlocks } from './tidy-home.js'
+import { tidyHomeBlocks, withoutGraphicBackgrounds } from './tidy-home.js'
 import type { CrawlResult } from '@modernizer/schema'
 
 export interface ExtractOptions {
@@ -47,7 +47,7 @@ const classifyPage = async (title: string, html: string, index: number, total: n
 const present = (value: string | undefined): string | undefined => value?.trim() || undefined
 
 /** The model's reading of the header and footer, with gaps filled from links and text patterns in the same HTML. */
-const withoutSecondary = ({ secondary: _old, ...others }: BrandColors): BrandColors => others
+const withoutSecondary = ({ secondary: _secondary, accent: _accent, ...others }: BrandColors): BrandColors => others
 
 export const mergeContact = (fromModel: SiteContact | undefined, fromHtml: SiteContact): SiteContact | undefined => {
   const phone = present(fromModel?.phone) ?? fromHtml.phone
@@ -163,12 +163,14 @@ export const extract = async (
   // The home page's own hero goes first, without duplicate bands around it, and shows the chosen photo
   const home = pages[0]
   if (home) home.blocks = tidyHomeBlocks(home.blocks, heroImageUrl)
+  // Whatever band still has a graphic as its background goes without: a generator would crop it
+  for (const page of pages) page.blocks = withoutGraphicBackgrounds(page.blocks, images)
 
   const siteSchema = {
     rootUrl,
     siteName: siteData.siteName,
     ...(siteData.tagline && { tagline: siteData.tagline }),
-    // A chosen pair replaces the model's secondary too (as --color-source does), or a one-color logo would keep the old site's second color
+    // A chosen pair replaces the model's secondary and accent too (as --color-source does), or a one-color logo would keep the old site's other colors
     brandColors: chosenBrand ? { ...withoutSecondary(siteData.brandColors), ...chosenBrand } : { ...siteData.brandColors, ...brand },
     ...((brands.site || brands.logo) && { brandOptions: brands }),
     ...(logoUrl && { logoUrl }),

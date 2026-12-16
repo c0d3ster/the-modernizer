@@ -38,6 +38,6 @@ export const chooseBrand = ({ site, logo }: BrandOptions, choice: ColorSourceCho
 export const withColorSource = (schema: SiteSchema, choice: ColorSourceChoice): SiteSchema => {
   const pair = choice === 'auto' ? undefined : schema.brandOptions?.[choice]
   if (!pair) return schema
-  const { secondary: _replaced, ...others } = schema.brandColors
+  const { secondary: _secondary, accent: _accent, ...others } = schema.brandColors
   return { ...schema, brandColors: { ...others, ...pair } }
 }

@@ -221,6 +221,15 @@ describe('real-world markup', () => {
     expect(socialLinks([home])).toEqual([{ platform: 'linkedin', url: 'https://www.linkedin.com/company/good-plumbing' }])
   })
 
+  it('takes the channel in the footer over a single video in the content', () => {
+    const home = page(
+      HOME_URL,
+      `<p><a href="https://www.youtube.com/watch?v=abc123">Watch</a> <a href="https://youtu.be/xyz">Short link</a> <a href="https://www.youtube.com/shorts/q">Short</a></p>
+      <footer><a href="https://www.youtube.com/@goodplumbing">YouTube</a></footer>`
+    )
+    expect(socialLinks([home])).toEqual([{ platform: 'youtube', url: 'https://www.youtube.com/@goodplumbing' }])
+  })
+
   it('does not report the WordPress default palette as brand colors', () => {
     const presets = ['black: #000000', 'vivid-red: #cf2e2e', 'luminous-vivid-orange: #ff6900', 'vivid-cyan-blue: #0693e3']
       .map((p) => `--wp--preset--color--${p.replace(': ', ':')};`)

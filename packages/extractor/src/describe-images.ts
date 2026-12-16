@@ -12,8 +12,25 @@ const responseSchema = z.object({
   images: z.array(z.object({ index: z.number().int().nonnegative(), description: z.string(), isGraphic: z.boolean() })),
 })
 
-/** One call for the batch. A file the API can't load fails the whole call, so a failed batch is split to isolate it. */
-const describeBatch = async (images: readonly SiteImage[], siteName: string): Promise<SiteImage[]> => {
+// Isolating bad files costs two calls per split; a site whose files the API refuses wholesale stops here
+const MAX_SPLITS = 6
+
+interface SplitBudget {
+  splits: number
+}
+
+/** The API refused an image it could not load (a 400 about the image), as opposed to a busy, rate-limited or misconfigured API. */
+const isBadImageError = (err: unknown): boolean => err instanceof Error && 'status' in err && err.status === 400 && /image|media|url/i.test(err.message)
+
+const warn = (what: string, err: unknown): void => {
+  console.warn(`  [warn] couldn't look at ${what} (${err instanceof Error ? err.message.split('\n')[0] : String(err)})`)
+}
+
+/**
+ * One call for the batch. A file the API can't load fails the whole call, so then (and only then) the batch is split
+ * to isolate it. Any other failure leaves the batch undescribed after one warning: splitting would repeat it.
+ */
+const describeBatch = async (images: readonly SiteImage[], siteName: string, budget: SplitBudget): Promise<SiteImage[]> => {
   try {
     const { images: described } = responseSchema.parse(await callLlmWithTool<unknown>(describeImagesPrompt(images, siteName), describeImagesTool))
     const byIndex = new Map(described.map((d) => [d.index, d]))
@@ -23,11 +40,16 @@ const describeBatch = async (images: readonly SiteImage[], siteName: string): Pr
     })
   } catch (err) {
     if (images.length <= 1) {
-      console.warn(`  [warn] couldn't look at ${images[0]?.url ?? 'an image'} (${err instanceof Error ? err.message.split('\n')[0] : String(err)})`)
+      warn(images[0]?.url ?? 'an image', err)
       return [...images]
     }
+    if (!isBadImageError(err) || budget.splits >= MAX_SPLITS) {
+      warn(`${images.length} images`, err)
+      return [...images]
+    }
+    budget.splits += 1
     const middle = Math.ceil(images.length / 2)
-    return [...(await describeBatch(images.slice(0, middle), siteName)), ...(await describeBatch(images.slice(middle), siteName))]
+    return [...(await describeBatch(images.slice(0, middle), siteName, budget)), ...(await describeBatch(images.slice(middle), siteName, budget))]
   }
 }
 
@@ -39,8 +61,9 @@ const describeBatch = async (images: readonly SiteImage[], siteName: string): Pr
 export const describeImages = async (images: readonly SiteImage[], siteName: string): Promise<SiteImage[]> => {
   const photos = images.filter(({ kind, url }) => kind === 'photo' && /^https?:/.test(url)).slice(0, MAX_DESCRIBED)
   const described = new Map<string, SiteImage>()
+  const budget: SplitBudget = { splits: 0 }
   for (let i = 0; i < photos.length; i += BATCH) {
-    for (const image of await describeBatch(photos.slice(i, i + BATCH), siteName)) described.set(image.url, image)
+    for (const image of await describeBatch(photos.slice(i, i + BATCH), siteName, budget)) described.set(image.url, image)
   }
   return images.map((image) => described.get(image.url) ?? image)
 }

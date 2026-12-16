@@ -91,6 +91,14 @@ describe('hero choice', () => {
   })
 })
 
+describe('platform chrome', () => {
+  it('ignores images in the host\'s own bars', () => {
+    const html = '<div id="actionbar"><img src="https://s2.wp.com/i/logo/wpcom-gray-white.png" width="200" height="60"></div><header><a href="/"><img src="/acme-mark.png" width="200" height="80"></a></header>'
+    expect(imageInventory([{ url: 'https://acme.test/', rawHtml: html }]).logoUrl).toBe('https://acme.test/acme-mark.png')
+    expect(pageImages({ url: 'https://acme.test/', rawHtml: html }).map((i) => i.url)).not.toContain('https://s2.wp.com/i/logo/wpcom-gray-white.png')
+  })
+})
+
 describe('logo choice and social icons', () => {
   it('skips a social icon that comes before the real logo', () => {
     const html = `<header><a href="https://facebook.com/acme"><img src="/facebook-logo.png" width="300" height="300"></a><a href="/"><img src="/acme.png" width="200" height="80"></a></header>`

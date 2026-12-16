@@ -1,4 +1,5 @@
 import * as cheerio from 'cheerio'
+import { PLATFORM_CHROME_SELECTOR } from '@modernizer/schema'
 import type { SiteImage, SiteImageKind } from '@modernizer/schema'
 
 // Collects the images a site actually shows, so generators can reuse its real photos and logo instead
@@ -112,6 +113,8 @@ const classify = (c: Candidate, url: string, headerImagesBefore: number): SiteIm
 /** Images on one page, in document order, with their kind. */
 export const pageImages = ({ url: pageUrl, rawHtml }: PageHtml): SiteImage[] => {
   const $ = cheerio.load(rawHtml)
+  // The host's bars (WordPress.com's action bar logo) are not the business's images
+  $(PLATFORM_CHROME_SELECTOR).remove()
   const candidates: Candidate[] = []
 
   $('img').each((_, node) => {

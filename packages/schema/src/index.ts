@@ -18,7 +18,7 @@ export type {
 } from './blocks.js'
 
 export { PLATFORM_CHROME_SELECTOR, compactHtml, decodeEntities, htmlToText } from './page-html.js'
-export { imageKey } from './image-url.js'
+export { imageKey, isGraphicUrl } from './image-url.js'
 
 export { PageArchetype } from './page.js'
 export type { PageSchema } from './page.js'
