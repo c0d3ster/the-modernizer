@@ -21,7 +21,11 @@ const MAX_PHONE_DIGITS = 15
 export interface SiteFacts {
   text: string
   phones: ReadonlySet<string>
+  /** Files that must be shown whole, without their query string */
+  graphics: readonly string[]
 }
+
+const withoutQuery = (url: string): string => url.split('?')[0] ?? url
 
 const hasPhone = (facts: SiteFacts, number: string): boolean => {
   const key = phoneKey(number)
@@ -51,6 +55,7 @@ export const siteFacts = (schema: SiteSchema): SiteFacts => {
     text: ` ${strings.map(normalize).join(' ')} `,
     // From the raw strings, so a tel: link's number counts even when its link text is "Call sales"
     phones: new Set([...raw.flatMap(phonesIn), ...strings.flatMap(phonesIn), ...contactNumbers(schema)]),
+    graphics: (schema.images ?? []).filter((i) => i.isGraphic).map((i) => withoutQuery(i.url)),
   }
 }
 
@@ -146,9 +151,34 @@ const telLinksIn = (path: string, content: string): TelLink[] => {
   return links
 }
 
+/** Graphics placed with object-cover, which cuts their text off ("TACEY PLUMBING L"). */
+const croppedGraphics = (path: string, content: string, graphics: readonly string[]): string[] => {
+  const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+  const cropped = new Set<string>()
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      const text = node.getText(source)
+      if (/\bobject-cover\b/.test(text)) graphics.filter((url) => text.includes(url)).forEach((url) => cropped.add(url))
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return [...cropped]
+}
+
+/** Inner pages that don't open with the shared title band, so one page's header never looks different from the rest. */
+export const headerErrors = (files: readonly { path: string; content: string }[]): string[] =>
+  files
+    .filter(({ path }) => path.endsWith('page.tsx'))
+    .flatMap(({ path, content }) => {
+      if (!/<PageHeader\b/.test(content)) return [`${path}: open the page with the provided <PageHeader> from '@/components/site/page-header' instead of your own title band`]
+      // It has no children prop, so this would fail the production build
+      return content.includes('</PageHeader>') ? [`${path}: <PageHeader /> takes text props only. Close it without children and move any button to a section below`] : []
+    })
+
 /**
  * Invented facts that would embarrass a client: customer quotes the site never had, phone numbers
- * that aren't the business's, and call buttons with no number. One line each, worded so it can be
+ * that aren't the business's, and call buttons with no number; plus graphics cropped by their frame. One line each, worded so it can be
  * handed straight back to the model.
  */
 export const contentErrors = (files: readonly { path: string; content: string }[], facts: SiteFacts): string[] =>
@@ -159,6 +189,7 @@ export const contentErrors = (files: readonly { path: string; content: string }[
         if (empty) return [`${path}: a "tel:" link has no number. Use the site's real phone number, or leave the call button out`]
         return hasPhone(facts, number) ? [] : [`${path}: the phone number ${number.trim()} is not on the original site`]
       }),
+      ...croppedGraphics(path, content, facts.graphics).map((url) => `${path}: ${url} is a graphic and object-cover crops it. Show all of it with object-contain and its own proportions`),
       ...quotesIn(path, content)
         .filter((quote) => !isFromSite(quote, facts))
         .map((quote) => `${path}: this quote is not on the original site, word for word: "${quote.slice(0, 120)}". Copy real quotes exactly, or leave the section out`),

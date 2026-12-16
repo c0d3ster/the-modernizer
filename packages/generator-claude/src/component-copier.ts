@@ -13,6 +13,7 @@ const SHADCN_FILES = ['button.tsx', 'badge.tsx', 'card.tsx', 'accordion.tsx', 'a
 // one restyled its labels, and the category bar's scroll logic came out broken.
 const SITE_FILES = [
   { from: 'blocks/Eyebrow.tsx', to: 'src/components/site/eyebrow.tsx' },
+  { from: 'blocks/PageHeader.tsx', to: 'src/components/site/page-header.tsx' },
   { from: 'blocks/MenuCategoryNav.tsx', to: 'src/components/site/menu-category-nav.tsx' },
 ]
 
@@ -21,9 +22,12 @@ export interface CopiedFile {
   content: string
 }
 
-const rewriteCnImport = (source: string): string => source.replace(/from '\.\.\/lib\/cn'/g, "from '@/lib/utils'")
+const rewriteCnImport = (source: string): string => source.replace(/from '\.\.\/lib\/cn'/g, "from '@/lib/utils'").replace(/from '\.\/Eyebrow'/g, "from './eyebrow'")
 
-export const copyDeterministicComponents = async (): Promise<CopiedFile[]> => {
+// Some business types set every heading in capitals; the shared title band has to match
+const withHeadingCase = (source: string, uppercase: boolean): string => (uppercase ? source.replace('<h1 className="font-heading ', '<h1 className="font-heading uppercase ') : source)
+
+export const copyDeterministicComponents = async ({ uppercaseHeadings = false }: { uppercaseHeadings?: boolean } = {}): Promise<CopiedFile[]> => {
   const shadcnFiles = await Promise.all(
     SHADCN_FILES.map(async (name) => {
       const raw = await readFile(join(UI_SRC, 'shadcn', name), 'utf8')
@@ -32,7 +36,7 @@ export const copyDeterministicComponents = async (): Promise<CopiedFile[]> => {
   )
 
   const siteFiles = await Promise.all(
-    SITE_FILES.map(async ({ from, to }) => ({ path: to, content: rewriteCnImport(await readFile(join(UI_SRC, from), 'utf8')) }))
+    SITE_FILES.map(async ({ from, to }) => ({ path: to, content: withHeadingCase(rewriteCnImport(await readFile(join(UI_SRC, from), 'utf8')), uppercaseHeadings) }))
   )
 
   const cnHelper = await readFile(join(UI_SRC, 'lib/cn.ts'), 'utf8')

@@ -64,7 +64,7 @@ const describePage = (page: PageSchema, schema: SiteSchema): string => {
   return [
     pageHeading(page),
     ...blocks,
-    ...(photos.length ? ['    - photos on this page:', ...photos.map((p) => `      - ${p.url}${p.alt ? ` (${p.alt})` : ''}`)] : []),
+    ...(photos.length ? ['    - photos on this page:', ...photos.map((p) => `      - ${p.url}${(p.description ?? p.alt) ? ` (${p.description ?? p.alt})` : ''}${p.isGraphic ? ' [graphic: show it whole, never cropped]' : ''}`)] : []),
   ].join('\n')
 }
 
@@ -128,7 +128,7 @@ Requirements:
 - Preserve all content, copy, and site structure exactly
 - Use only facts given here or on the original site; never invent testimonials, reviews, phone numbers, prices or claims
 - Use the brand colors throughout
-- Clean, modern design system with consistent spacing and typography
+${logoUrl ? '- Show the logo in the header, and use that same logo as the favicon\n' : ''}- Clean, modern design system with consistent spacing and typography
 - Fully responsive for mobile and desktop
 - shadcn/ui components where appropriate`
 }

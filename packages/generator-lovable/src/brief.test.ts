@@ -26,6 +26,11 @@ describe('buildLovablePrompt', () => {
     for (const text of ['Family owned since 2003.', 'Top notch & fast', '(540)-555-4348', 'Sales phone: (540)-555-8613', 'Mon-Fri 8-3:30', 'License# 1']) expect(brief).toContain(text)
   })
 
+  it('asks for the header logo as the favicon, when there is a logo', () => {
+    expect(buildLovablePrompt({ ...site([]), logoUrl: 'https://plumber.test/logo.png' })).toContain('same logo as the favicon')
+    expect(buildLovablePrompt(site([]))).not.toContain('favicon')
+  })
+
   it('outlines pages past the budget instead of growing without limit', () => {
     const brief = buildLovablePrompt(site([page('long', 'word '.repeat(5000)), page('later', 'lots '.repeat(5000)), page('short', 'Still in full.')]))
     expect(brief.length).toBeLessThan(40_000)

@@ -5,13 +5,13 @@ import { verticalOf } from '@modernizer/design-guide'
 import { isHomePage, routePathToFilePath, urlToRoutePath } from '../route-utils.js'
 import { menuCategoryLinks } from '@modernizer/ui/menu-labels'
 import { mainActionOf } from '../main-action.js'
-import { buildSiteContextBlock } from './shared.js'
+import { buildSiteContextBlock, formatPhoto } from './shared.js'
 import { menuFavorites, type MenuFavorites } from '../menu-favorites.js'
 
 // Inner pages are reached from the menu, so the visitor already knows where they are: a full
 // photo hero there only pushes the content they came for below the first screen.
 export const INNER_PAGE_HEADER_RULE =
-  'Open with a compact, styled title band, not a tall photo hero: a brand-colored band (`bg-primary text-primary-foreground`, optionally with a faint photo texture at low opacity under a brand gradient), centered, with an `<Eyebrow>`, the h1, a small decorative divider and a one-line subtitle, about `py-10 sm:py-12` in all. Never `min-h-[50vh]` or taller. The page\'s own content must start on the first screen.'
+  'Open with the provided `PageHeader` (eyebrow, title, one-line subtitle). Never write your own title band, wrap this one or add a background, gradient or photo to it: it must be identical on every page. The page\'s own content must start on the first screen.'
 
 // A menu page is a tool: people open it to see items and prices, not to read a header
 export const MENU_PAGE_RULE =
@@ -45,7 +45,7 @@ const PAGE_PHOTOS = 12
 const formatPagePhotos = (schema: SiteSchema, page: PageSchema): string => {
   const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.pageUrl === page.url).slice(0, PAGE_PHOTOS)
   if (!photos.length) return ''
-  return `\n## Photos on this page of the original site\n${photos.map((p) => `- ${p.url}${p.alt ? ` (${p.alt})` : ''}`).join('\n')}\n`
+  return `\n## Photos on this page of the original site\n${photos.map(formatPhoto).join('\n')}\n`
 }
 
 const serializeBlock = (block: ContentBlock): string => {
@@ -90,9 +90,9 @@ ${formatPagePhotos(schema, page)}${favorites ? `\n${formatFavorites(favorites)}\
 ## Additional Notes
 - If the content above is thin, make a short page from what is there (its photos, the site's contact details, text from this prompt). Never pad it with claims, stories or descriptions of the business that the original does not make
 - The root layout (src/app/layout.tsx) already renders the Navbar and Footer around every page and wraps the page in \`<main>\` — do NOT render or import Navbar/Footer here, do NOT use a \`<main>\` element (wrap all of the page's sections in a fragment instead), and do NOT import './globals.css' here
-- If a \`hero\` block has a \`backgroundImageUrl\`, ${isHome ? 'render it as a full-bleed background via `next/image` (`fill` + `object-cover`), not just a color' : 'use it only as the faint texture inside the title band described below'}
+- If a \`hero\` block has a \`backgroundImageUrl\`, ${isHome ? 'render it as a full-bleed background via `next/image` (`fill` + `object-cover`), not just a color' : 'do not use it behind the page header; place it in a section below if it fits'}
 ${isHome ? `- ${homeOrderRule(favorites, sellsFood)}` : `- ${INNER_PAGE_HEADER_RULE}`}
-${menu ? `- ${isHome ? HOME_MENU_RULE : MENU_PAGE_RULE}\n${formatCategoryLinks(menu, isHome ? 'Category ids and names' : 'Pass exactly this to MenuCategoryNav')}\n` : ''}${mainAction ? `- The header already shows the main action ("${mainAction.text}", linking to ${mainAction.url}). Always use that exact link. On this page use it as a primary button at most twice (${isHome ? 'the hero and the closing call-to-action section' : 'the title band or the closing section'}); never swap in another action the site does not offer (such as reservations)\n` : ''}- Link onward with a secondary button only from a section that previews another page (menu favorites to "See the full menu", a few photos to "See the full gallery"). A page that previews nothing needs no such button; the header already links everywhere
+${menu ? `- ${isHome ? HOME_MENU_RULE : MENU_PAGE_RULE}\n${formatCategoryLinks(menu, isHome ? 'Category ids and names' : 'Pass exactly this to MenuCategoryNav')}\n` : ''}${mainAction ? `- The header already shows the main action ("${mainAction.text}", linking to ${mainAction.url}). Always use that exact link. On this page use it as a primary button ${isHome ? 'at most twice (the hero and the closing call-to-action section)' : 'at most once, in the closing section'}; never swap in another action the site does not offer (such as reservations)\n` : ''}- Link onward with a secondary button only from a section that previews another page (menu favorites to "See the full menu", a few photos to "See the full gallery"). A page that previews nothing needs no such button; the header already links everywhere
 - Put every label above a heading in the provided \`<Eyebrow>\`, never a Badge or your own styled text. Eyebrows name the section ("About us", "Visit us"), never the business name, and never repeat words of the heading under them ("Photos" over "Gallery", not "Gallery" over "Gallery"); leave the eyebrow out if it would add nothing. Rewrite headings that the old site set in ALL CAPS in normal sentence or title case
 - Photos that are already cut out (circular or transparent PNGs) go in without a card frame, ring or border: crop them to a circle with \`rounded-full\` and a soft shadow instead
 
