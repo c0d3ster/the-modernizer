@@ -5,6 +5,8 @@ import { dirname } from 'node:path'
 
 import { stripChrome } from './chrome-stripper.js'
 import { extractMetadata } from './metadata-extractor.js'
+import { brandOptions, chooseBrand } from './brand-choice.js'
+import type { ColorSourceChoice, RenderedColor } from './brand-choice.js'
 import { splitBlocks } from './block-splitter.js'
 import { classifyBlocks } from './block-classifier.js'
 import type { ClassificationResult } from './block-classifier.js'
@@ -13,7 +15,7 @@ import { extractSiteData } from './site-extractor.js'
 import { extractCandidateColors } from './color-extractor.js'
 import type { ColorCandidate } from './color-extractor.js'
 import { fetchLinkedCss } from './css-fetcher.js'
-import { imageInventory } from './image-inventory.js'
+import { imageInventory, isNamedLogo } from './image-inventory.js'
 import { chooseHeroImage } from './hero-choice.js'
 import { contactInfo, navItems, socialLinks } from './site-content.js'
 import { tidyHomeBlocks } from './tidy-home.js'
@@ -22,7 +24,11 @@ import type { CrawlResult } from '@modernizer/schema'
 export interface ExtractOptions {
   outputPath?: string
   // Brand colors sampled from the rendered home page (buttons, header, logo, links), most trusted first
-  renderedColors?: readonly { hex: string; weight: number; source?: string }[]
+  renderedColors?: readonly RenderedColor[]
+  // Lead with the old site's colors, its logo's, or let the model judge (auto, the default)
+  colorSource?: ColorSourceChoice
+  // The logo in the rendered header, for sites whose HTML doesn't have it or names another image
+  headerLogoUrl?: string
   // Ordering vendor from discovery (e.g. 'Menufy'); a page it renders a menu on becomes a menu page
   orderingVendor?: string
   // Order button target for that menu (the vendor's page often sits on the client's own domain)
@@ -58,15 +64,6 @@ export const mergeContact = (fromModel: SiteContact | undefined, fromHtml: SiteC
     ...(fromHtml.socialLinks?.length && { socialLinks: fromHtml.socialLinks }),
   }
   return Object.keys(contact).length ? contact : undefined
-}
-
-/** The top color, plus the logo's second one when the logo is what decided the first. */
-export const renderedBrand = (colors: ExtractOptions['renderedColors'] = []): { primary?: string; secondary?: string } => {
-  const [first, second] = colors
-  return {
-    ...(first && { primary: first.hex }),
-    ...(first?.source === 'logo' && second?.source === 'logo' && { secondary: second.hex }),
-  }
 }
 
 const isRootPath = (url: string): boolean => {
@@ -108,7 +105,13 @@ export const extract = async (
   const colorCandidates = [...rendered, ...extractCandidateColors(uniqueResults, externalCss)]
 
   // --- LLM: site-level data from chrome (1 call) ---
-  const siteData = await extractSiteData(chromeHtml, rootUrl, colorCandidates, renderedBrand(options.renderedColors))
+  const brands = brandOptions(options.renderedColors)
+  const siteData = await extractSiteData(chromeHtml, rootUrl, colorCandidates, brands)
+  const brand = chooseBrand(brands, options.colorSource, siteData.brandSource) ?? (rendered[0] && { primary: rendered[0].hex })
+  if (brand) {
+    const judged = brands.site && brands.logo && (options.colorSource ?? 'auto') === 'auto'
+    console.log(`  [color] ${[brand.primary, brand.secondary].filter(Boolean).join(', ')} from the ${brand === brands.logo ? 'logo' : 'site'}${judged ? ' (both had colors; --color-source changes the pick)' : ''}`)
+  }
 
   // --- LLM: per-page block classification (1 call per page, sequential to respect rate limits) ---
   const pages = []
@@ -145,7 +148,8 @@ export const extract = async (
   if (!footer?.phone) console.warn('  [warn] no phone number found in the header or footer')
 
   // --- deterministic image inventory, then one vision call to pick the hero photo ---
-  const { images, logoUrl } = imageInventory(uniqueResults.map((r) => ({ url: r.finalUrl || r.url, rawHtml: r.rawHtml })))
+  const { images, logoUrl: logoInHtml } = imageInventory(uniqueResults.map((r) => ({ url: r.finalUrl || r.url, rawHtml: r.rawHtml })))
+  const logoUrl = logoInHtml && isNamedLogo(logoInHtml) ? logoInHtml : (options.headerLogoUrl ?? logoInHtml)
   const heroImageUrl = await chooseHeroImage(images, rootUrl, siteData.siteName)
   console.log(`  images: ${images.length} found, logo ${logoUrl ? 'found' : 'not found'}, hero ${heroImageUrl ?? 'none suitable'}`)
   // The home page's own hero goes first, without duplicate bands around it, and shows the chosen photo
@@ -156,7 +160,8 @@ export const extract = async (
     rootUrl,
     siteName: siteData.siteName,
     ...(siteData.tagline && { tagline: siteData.tagline }),
-    brandColors: siteData.brandColors,
+    brandColors: { ...siteData.brandColors, ...brand },
+    ...((brands.site || brands.logo) && { brandOptions: brands }),
     ...(logoUrl && { logoUrl }),
     ...(heroImageUrl && { heroImageUrl }),
     ...(images.length > 0 && { images }),

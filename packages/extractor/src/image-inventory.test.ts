@@ -62,6 +62,12 @@ describe('pageImages', () => {
     const declared = `<script type="application/ld+json">{"@type":"Dentist","logo":{"@type":"ImageObject","url":"/declared-logo.png"}}</script>${html}`
     expect(imageInventory([{ url: home, rawHtml: declared }]).logoUrl).toBe('https://example.com/declared-logo.png')
   })
+
+  it('prefers the logo the page shows over metadata that names some other image', () => {
+    const declared = '<script type="application/ld+json">{"logo":"/porch-hero.jpg"}</script>'
+    expect(imageInventory([{ url: home, rawHtml: `${declared}<header><img src="/acme-logo.png"></header>` }]).logoUrl).toBe('https://example.com/acme-logo.png')
+    expect(imageInventory([{ url: home, rawHtml: declared }]).logoUrl).toBe('https://example.com/porch-hero.jpg')
+  })
 })
 
 const photo = (url: string, extra: Partial<SiteImage> = {}): SiteImage => ({ url, kind: 'photo', pageUrl: home, order: 0, ...extra })

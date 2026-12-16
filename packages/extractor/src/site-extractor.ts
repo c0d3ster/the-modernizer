@@ -1,5 +1,5 @@
 import { navItemSchema, brandColorsSchema, siteContactSchema } from '@modernizer/schema'
-import type { NavItem, BrandColors, SiteContact } from '@modernizer/schema'
+import type { NavItem, BrandColors, BrandOptions, SiteContact } from '@modernizer/schema'
 import { z } from 'zod'
 
 import { callLlmWithTool } from './llm-client.js'
@@ -15,6 +15,7 @@ const siteExtractionResponseSchema = z.object({
     (v) => (v && typeof v === 'object' && 'primary' in v && typeof v.primary === 'string' ? v : undefined),
     brandColorsSchema.optional()
   ),
+  brandSource: z.enum(['site', 'logo']).optional().catch(undefined),
   nav: z.array(navItemSchema),
   // Social links are read from the HTML instead (see assembler.ts)
   footer: siteContactSchema.omit({ socialLinks: true }).optional(),
@@ -24,6 +25,8 @@ export interface SiteExtractionResult {
   siteName: string
   tagline?: string
   brandColors: BrandColors
+  /** The model's judgement when both the site and its logo have brand colors */
+  brandSource?: 'site' | 'logo'
   nav: NavItem[]
   footer?: SiteContact
 }
@@ -42,10 +45,10 @@ export const extractSiteData = async (
   chromeHtml: string,
   rootUrl: string,
   colorCandidates: ColorCandidate[] = [],
-  // Colors a visitor sees on buttons, the header or the logo; they beat any CSS-text guess
-  { primary: renderedPrimary, secondary: renderedSecondary }: { primary?: string; secondary?: string } = {}
+  // Colors a visitor sees on the site and in its logo, for the model to judge between
+  brands: BrandOptions = {}
 ): Promise<SiteExtractionResult> => {
-  const prompt = extractSitePrompt(chromeHtml, rootUrl, colorCandidates)
+  const prompt = extractSitePrompt(chromeHtml, rootUrl, colorCandidates, brands)
   const toolResult = await callLlmWithTool<unknown>(prompt, extractSiteTool)
 
   const result = siteExtractionResponseSchema.safeParse(withoutNulls(toolResult))
@@ -64,13 +67,9 @@ export const extractSiteData = async (
     (c) => !isFallbackBlue(c.hex) && (c.confidence === 'high' || c.confidence === 'medium')
   )
   const llmPrimary = validated.brandColors?.primary
-  const primary = renderedPrimary ??
-    (llmPrimary && !isFallbackBlue(llmPrimary)
-      ? llmPrimary
-      : (topCandidate?.hex ?? FALLBACK_BLUE))
+  const primary = llmPrimary && !isFallbackBlue(llmPrimary) ? llmPrimary : (topCandidate?.hex ?? FALLBACK_BLUE)
 
-  if (renderedPrimary) console.log(`  [color] primary from the rendered page: ${renderedPrimary}`)
-  else if (topCandidate && (!llmPrimary || isFallbackBlue(llmPrimary))) {
+  if (!brands.site && !brands.logo && topCandidate && (!llmPrimary || isFallbackBlue(llmPrimary))) {
     console.log(`  [color] LLM returned no primary color — using top candidate: ${topCandidate.label} (${topCandidate.hex})`)
   }
 
@@ -80,9 +79,9 @@ export const extractSiteData = async (
     brandColors: {
       ...hexColors(validated.brandColors ?? {}),
       primary: hexIn(primary) ?? FALLBACK_BLUE,
-      ...(renderedSecondary && { secondary: renderedSecondary }),
       background: hexIn(validated.brandColors?.background) ?? '#f4f1ec',
     },
+    ...(validated.brandSource && { brandSource: validated.brandSource }),
     nav: validated.nav,
     ...(validated.footer && { footer: validated.footer }),
   }

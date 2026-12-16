@@ -18,6 +18,10 @@ describe('logoColors', () => {
     expect(colors.map((c) => c.hex)[0]).toBe('#1890d0')
     expect(colors).toHaveLength(2)
   })
+
+  it('takes no colors from a photo a site calls its logo', () => {
+    expect(logoColors(pixels(...Array.from({ length: 8 }, (_, i): [number[], number] => [[i * 32, 120, 224 - i * 24, 255], 50])))).toEqual([])
+  })
 })
 
 describe('orderSamples', () => {

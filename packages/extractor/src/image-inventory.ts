@@ -10,6 +10,7 @@ interface PageHtml {
 }
 
 const LOGO_HINT = /logo|brand-mark|site-mark/i
+export const isNamedLogo = (url: string): boolean => LOGO_HINT.test(url)
 const ICON_HINT = /icon|favicon|sprite|badge|arrow|chevron|star|social|facebook|instagram|twitter|youtube|linkedin|yelp|google-review/i
 const ICON_MAX_PX = 128
 const MAX_IMAGES = 60
@@ -172,6 +173,10 @@ export const imageInventory = (pages: readonly PageHtml[]): { images: SiteImage[
     return true
   })
   const home = pages[0]
-  const logoUrl = (home && declaredLogo(home)) ?? images.find((i) => i.kind === 'logo' && i.pageUrl === home?.url)?.url ?? images.find((i) => i.kind === 'logo')?.url
+  // Metadata can name any image as the logo (a hero photo, on one real site), so a declared one that
+  // isn't named like a logo only counts when the page shows no logo of its own
+  const declared = home ? declaredLogo(home) : null
+  const shown = images.find((i) => i.kind === 'logo' && i.pageUrl === home?.url)?.url ?? images.find((i) => i.kind === 'logo')?.url
+  const logoUrl = declared && isNamedLogo(declared) ? declared : (shown ?? declared)
   return { images: images.slice(0, MAX_IMAGES), ...(logoUrl && { logoUrl }) }
 }

@@ -1,4 +1,5 @@
 import { compactHtml } from '@modernizer/schema'
+import type { BrandOptions, BrandPair } from '@modernizer/schema'
 
 import type { LlmTool } from '../llm-client.js'
 import type { ColorCandidate } from '../color-extractor.js'
@@ -6,10 +7,24 @@ import type { ColorCandidate } from '../color-extractor.js'
 // The footer comes last, so a cap on the raw HTML used to cut off the phone, address and hours
 const MAX_CHROME_CHARS = 30_000
 
+const formatPair = ({ primary, secondary }: BrandPair): string => `main ${primary}${secondary ? `, second ${secondary}` : ''}`
+
+// Only worth asking when the two could disagree
+const brandSourceSection = ({ site, logo }: BrandOptions): string =>
+  site && logo
+    ? `
+BRAND SOURCE:
+  The site's own colors (buttons and header): ${formatPair(site)}
+  The logo's colors: ${formatPair(logo)}
+Set brandSource to the set the redesigned site should lead with. Choose "site" when its colors look like a deliberate choice: they match or complement the logo, or a distinct main and second color are used together. Choose "logo" when the site's color looks like a theme or website builder default (a generic blue, for example) or clashes with the logo.
+`
+    : ''
+
 export const extractSitePrompt = (
   chromeHtml: string,
   rootUrl: string,
-  colorCandidates: ColorCandidate[] = []
+  colorCandidates: ColorCandidate[] = [],
+  brands: BrandOptions = {}
 ): string => {
   let colorSection: string
   if (colorCandidates.length === 0) {
@@ -51,7 +66,7 @@ RULES:
 - For nav URLs, always use absolute URLs.
 - If you cannot find a value, omit the field rather than guessing.
 ${colorSection}
-
+${brandSourceSection(brands)}
 CHROME HTML:
 ${compactHtml(chromeHtml).slice(0, MAX_CHROME_CHARS)}
 `.trim()
@@ -77,6 +92,7 @@ export const extractSiteTool: LlmTool = {
         },
         additionalProperties: false,
       },
+      brandSource: { type: 'string', enum: ['site', 'logo'], description: 'Only when a BRAND SOURCE section is given' },
       nav: {
         type: 'array',
         items: {
