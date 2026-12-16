@@ -25,6 +25,8 @@ export type { PageSchema } from './page.js'
 export type {
   NavItem,
   BrandColors,
+  BrandOptions,
+  BrandPair,
   SiteFooterInfo,
   SiteContact,
   SiteImage,

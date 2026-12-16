@@ -15,6 +15,16 @@ export interface BrandColors {
   text?: string
 }
 
+export type BrandPair = Pick<BrandColors, 'primary' | 'secondary'>
+
+/** Where the brand colors could come from; `brandColors` holds the pick. */
+export interface BrandOptions {
+  /** Colors the old site uses on its buttons and header */
+  site?: BrandPair
+  /** Main colors of the logo */
+  logo?: BrandPair
+}
+
 /** Contact / location shown in the global footer (from site chrome extraction). */
 export interface SiteFooterInfo {
   phone?: string
@@ -65,6 +75,8 @@ export interface SiteSchema {
   siteName: string
   tagline?: string
   brandColors: BrandColors
+  /** The site's own colors and the logo's, so the pick can be changed without another crawl. */
+  brandOptions?: BrandOptions
   faviconUrl?: string
   logoUrl?: string
   /** Photo picked for the home hero from the site's own images. */

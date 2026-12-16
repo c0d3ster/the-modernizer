@@ -12,10 +12,16 @@ export interface ColorSample {
   weight: number
 }
 
-export interface RenderedColorOptions {
+export interface RenderedBrandOptions {
   headless?: boolean
-  // The site's logo; its colors stand in when no button or header fill shows a brand color
+  // The logo found in the HTML; the rendered header's is used instead when this isn't named like one
   logoUrl?: string
+}
+
+export interface RenderedBrand {
+  colors: ColorSample[]
+  // The logo image in the rendered header; script-built sites don't have it in their HTML
+  headerLogoUrl?: string
 }
 
 // esbuild (tsx) wraps functions in __name(...) calls that page.evaluate carries into the page
@@ -72,10 +78,19 @@ interface RawSample extends Rgb {
  */
 const measureColors = ({ ignored, socialLink, socialClass }: { ignored: string; socialLink: string; socialClass: string }): RawSample[] => {
   const samples: RawSample[] = []
+  const canvas = document.createElement('canvas')
+  canvas.width = 1
+  canvas.height = 1
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  // Painted rather than parsed: computed styles keep oklch(), lab() and color() as written
   const add = (value: string, source: 'fill' | 'link', weight: number): void => {
-    const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(value)
-    if (!m || (m[4] !== undefined && Number(m[4]) < 0.5)) return
-    samples.push({ r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), source, weight })
+    if (!ctx) return
+    ctx.clearRect(0, 0, 1, 1)
+    ctx.fillStyle = 'transparent'
+    ctx.fillStyle = value
+    ctx.fillRect(0, 0, 1, 1)
+    const [r = 0, g = 0, b = 0, alpha = 0] = ctx.getImageData(0, 0, 1, 1).data
+    if (alpha >= 128) samples.push({ r, g, b, source, weight })
   }
   const social = new RegExp(socialLink.replace(/\./g, '\\.'), 'i')
   const visible = (el: Element): DOMRect | null => {
@@ -109,13 +124,34 @@ export const rankSamples = (samples: readonly RawSample[], source: 'fill' | 'lin
   return [...weights].map(([hex, weight]) => ({ hex, source, weight })).sort((a, b) => b.weight - a.weight)
 }
 
+const NAMED_LOGO = /logo|brand-?mark/i
 const HUE_STEP = 30
+
+// Share of pixels in the four most common colors. Measured on real sites: logos 0.65 and up, photos 0.53 and down
+const MIN_LOGO_FLATNESS = 0.58
+
+/** Whether the image is drawn in a few flat colors. Some sites declare a building photo as their logo, and its sky is no brand color. */
+const isFlatArt = (pixels: readonly number[]): boolean => {
+  const counts = new Map<number, number>()
+  let opaque = 0
+  for (let i = 0; i + 3 < pixels.length; i += 4) {
+    const [r = 0, g = 0, b = 0, alpha = 0] = pixels.slice(i, i + 4)
+    if (alpha < 128) continue
+    opaque += 1
+    const color = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5)
+    counts.set(color, (counts.get(color) ?? 0) + 1)
+  }
+  const top = [...counts.values()].sort((a, b) => b - a).slice(0, 4)
+  return opaque > 0 && top.reduce((sum, n) => sum + n, 0) / opaque >= MIN_LOGO_FLATNESS
+}
 
 /**
  * The logo's main colors, from its RGBA pixels: grouped by hue and lightness, each group averaged.
  * Strong mid-tones come first, since they work as a button color; pale or very dark ones follow.
+ * Returns [] for a photo.
  */
 export const logoColors = (pixels: readonly number[]): ColorSample[] => {
+  if (!isFlatArt(pixels)) return []
   const groups = new Map<string, Rgb & { count: number }>()
   for (let i = 0; i + 3 < pixels.length; i += 4) {
     const [r = 0, g = 0, b = 0, alpha = 0] = pixels.slice(i, i + 4)
@@ -134,6 +170,21 @@ export const logoColors = (pixels: readonly number[]): ColorSample[] => {
       return { hex: roundedHex(color.r, color.g, color.b), source: 'logo', weight: count * saturationAndLightness(color).sat * (key.endsWith('mid') ? 2 : 1) }
     })
     .sort((a, b) => b.weight - a.weight)
+}
+
+/** Runs in the page: the header image named like a logo, else the one linking home. */
+const findHeaderLogo = (): string | null => {
+  const images = [...document.querySelectorAll<HTMLImageElement>('header img, nav img, [role=banner] img')].filter((img) => {
+    const r = img.getBoundingClientRect()
+    return r.width > 0 && r.height > 0 && /^https?:/.test(img.currentSrc || img.src)
+  })
+  const named = images.find((img) => /logo|brand-?mark/i.test(`${img.src} ${img.alt} ${img.className}`))
+  const linksHome = images.find((img) => {
+    const anchor = img.closest('a')
+    return anchor !== null && anchor.origin === location.origin && anchor.pathname === '/'
+  })
+  const logo = named ?? linksHome
+  return logo ? logo.currentSrc || logo.src : null
 }
 
 /** The logo's pixels at a small size. Passed in as a data URL, since a cross-origin image taints the canvas. */
@@ -169,11 +220,11 @@ export const orderSamples = (raw: readonly RawSample[], logo: readonly ColorSamp
 }
 
 /**
- * The brand colors a home page shows, most trusted first. Reads computed styles in a real browser,
+ * The brand colors a home page shows, most trusted first, and the logo in its header. Reads computed styles in a real browser,
  * which works for site builders (Wix, Webflow, Squarespace) where the CSS text is mostly the builder's
- * own palette. Returns [] when the page cannot be loaded.
+ * own palette. Returns no colors when the page cannot be loaded.
  */
-export const sampleRenderedColors = async (url: string, { headless = true, logoUrl }: RenderedColorOptions = {}): Promise<ColorSample[]> => {
+export const sampleRenderedBrand = async (url: string, { headless = true, logoUrl }: RenderedBrandOptions = {}): Promise<RenderedBrand> => {
   const browser = await chromium.launch({ headless, executablePath: process.env.MODERNIZER_CHROMIUM_PATH })
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -182,10 +233,13 @@ export const sampleRenderedColors = async (url: string, { headless = true, logoU
     await page.goto(url, { waitUntil: 'load', timeout: 30_000 })
     await page.waitForTimeout(1500)
     const raw = await page.evaluate(measureColors, { ignored: PLATFORM_CHROME_SELECTOR, socialLink: SOCIAL_LINK, socialClass: SOCIAL_CLASS })
-    const pixels = logoUrl ? await readLogoPixels(context, page, logoUrl).catch((): number[] => []) : []
-    return orderSamples(raw, logoColors(pixels))
+    const headerLogoUrl = await page.evaluate(findHeaderLogo)
+    // The HTML's logo is the largest file it offers; the header may show a thumbnail with blended edges
+    const source = logoUrl && NAMED_LOGO.test(logoUrl) ? logoUrl : (headerLogoUrl ?? logoUrl)
+    const pixels = source ? await readLogoPixels(context, page, source).catch((): number[] => []) : []
+    return { colors: orderSamples(raw, logoColors(pixels)), ...(headerLogoUrl && { headerLogoUrl }) }
   } catch {
-    return []
+    return { colors: [] }
   } finally {
     await browser.close()
   }

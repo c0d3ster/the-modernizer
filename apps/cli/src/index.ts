@@ -4,9 +4,10 @@ import { resolve as resolvePath } from 'node:path'
 config({ path: resolvePath(process.cwd(), '.env') })
 import { writeFile, mkdir, readFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
-import { Command } from 'commander'
-import { crawl, sampleRenderedColors } from '@modernizer/crawler'
-import { extract, getUsageStats, imageInventory } from '@modernizer/extractor'
+import { Command, Option } from 'commander'
+import { crawl, sampleRenderedBrand } from '@modernizer/crawler'
+import { COLOR_SOURCES, extract, getUsageStats, imageInventory, withColorSource } from '@modernizer/extractor'
+import type { ColorSourceChoice } from '@modernizer/extractor'
 import { generateSite } from '@modernizer/generator-local'
 import { VERTICAL_IDS, siteSchemaSchema, verticalIdSchema } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
@@ -74,6 +75,8 @@ program
   .option('--schema-only', 'stop after extraction and write schema.json (no generation)', false)
   .option('--from-schema <file>', 'skip crawl/extract and load from a saved schema JSON')
   .option('--primary-color <hex>', 'override auto-detected brand color (e.g. #2563eb)')
+  .option('--secondary-color <hex>', 'override auto-detected second brand color')
+  .addOption(new Option('--color-source <source>', 'brand colors to lead with: the old site\'s, its logo\'s, or a judgement call between them').choices(COLOR_SOURCES).default('auto'))
   .option('--vertical <type>', `business type for the design profile: ${VERTICAL_IDS.join(', ')}, or a discovery business type like "plumber" (detected when omitted)`)
   .option('--ordering-vendor <name>', 'online ordering vendor from discovery (e.g. Menufy); its rendered menu page becomes a menu block')
   .option('--order-url <url>', 'where the menu\'s order button goes (one that keeps working after DNS moves)')
@@ -96,6 +99,22 @@ const withVertical = (schema: SiteSchema, flag: string | undefined): SiteSchema 
   return { ...schema, vertical: id.success ? id.data : verticalFromBusinessType(flag) }
 }
 
+interface ColorOptions {
+  primaryColor?: string
+  secondaryColor?: string
+  colorSource: ColorSourceChoice
+}
+
+/** Applies the color flags: the source first, then any color given outright. */
+const withColors = (schema: SiteSchema, { primaryColor, secondaryColor, colorSource }: ColorOptions): SiteSchema => {
+  const sourced = withColorSource(schema, colorSource)
+  if (colorSource !== 'auto' && !schema.brandOptions?.[colorSource]) process.stdout.write(`  No ${colorSource} colors were found; keeping ${schema.brandColors.primary}\n`)
+  return {
+    ...sourced,
+    brandColors: { ...sourced.brandColors, ...(primaryColor && { primary: primaryColor }), ...(secondaryColor && { secondary: secondaryColor }) },
+  }
+}
+
 program.action(async (url: string | undefined, opts: {
   output?: string
   maxPages: string
@@ -103,6 +122,8 @@ program.action(async (url: string | undefined, opts: {
   schemaOnly: boolean
   fromSchema?: string
   primaryColor?: string
+  secondaryColor?: string
+  colorSource: ColorSourceChoice
   vertical?: string
   orderingVendor?: string
   orderUrl?: string
@@ -127,9 +148,7 @@ program.action(async (url: string | undefined, opts: {
       const raw = await readFile(schemaPath, 'utf-8')
       let schema = siteSchemaSchema.parse(JSON.parse(raw))
 
-      if (opts.primaryColor) {
-        schema = { ...schema, brandColors: { ...schema.brandColors, primary: opts.primaryColor } }
-      }
+      schema = withColors(schema, opts)
       schema = withVertical(schema, opts.vertical)
       log(`  Design profile: ${schema.vertical}`)
 
@@ -170,19 +189,19 @@ program.action(async (url: string | undefined, opts: {
     // ── Stage 2: extract ───────────────────────────────────────────────────
     log(`Extracting content...`)
     const { logoUrl } = imageInventory(pages.map((p) => ({ url: p.finalUrl || p.url, rawHtml: p.rawHtml })))
-    const renderedColors = await sampleRenderedColors(pages[0]?.finalUrl ?? url, { ...(logoUrl && { logoUrl }) })
+    const { colors: renderedColors, headerLogoUrl } = await sampleRenderedBrand(pages[0]?.finalUrl ?? url, { ...(logoUrl && { logoUrl }) })
     debug(`  Rendered colors: ${renderedColors.map((c) => `${c.hex} (${c.source})`).join(', ') || 'none'}`)
     let schema = await extract(pages, {
       renderedColors,
+      ...(headerLogoUrl && { headerLogoUrl }),
+      colorSource: opts.colorSource,
       ...(opts.orderingVendor && { orderingVendor: opts.orderingVendor }),
       ...(opts.orderUrl && { orderUrl: opts.orderUrl }),
     })
     const stats = getUsageStats()
     log(`  Extracted ${schema.pages.length} pages — ${stats.calls} LLM calls, ${stats.inputTokens + stats.outputTokens} tokens, ~$${stats.estimatedCostUsd.toFixed(4)}`)
 
-    if (opts.primaryColor) {
-      schema = { ...schema, brandColors: { ...schema.brandColors, primary: opts.primaryColor } }
-    }
+    schema = withColors(schema, opts)
     schema = withVertical(schema, opts.vertical)
     log(`  Design profile: ${schema.vertical}`)
 

@@ -247,11 +247,14 @@ export const siteImageSchema = z.object({
   order: z.number().int().nonnegative(),
 })
 
+const brandPairSchema = z.object({ primary: z.string(), secondary: z.string().optional() })
+
 export const siteSchemaSchema = z.object({
   rootUrl: z.string(),
   siteName: z.string(),
   tagline: z.string().optional(),
   brandColors: brandColorsSchema,
+  brandOptions: z.object({ site: brandPairSchema.optional(), logo: brandPairSchema.optional() }).optional(),
   faviconUrl: z.string().optional(),
   logoUrl: z.string().optional(),
   heroImageUrl: z.string().optional(),
