@@ -254,3 +254,7 @@ pnpm test          # Run tests
 pnpm format        # Format all files with Prettier
 pnpm generate-compare  # Run all generators against the fixture schema
 ```
+
+## License
+
+[MIT](LICENSE)
