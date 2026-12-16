@@ -4,6 +4,8 @@ import ts from 'typescript'
 // This package pins the lucide-react version the generated package.json installs, so these are
 // exactly the names a generated site can import.
 const EXPORTED = new Set(Object.keys(lucide))
+// Types lucide-react exports that aren't icons; a missing `type` keyword on these is harmless
+const TYPE_NAMES = new Set(['LucideIcon', 'LucideProps', 'IconNode', 'LucideIconProps', 'IconComponentProps'])
 const FALLBACK_ICON = 'CircleCheck'
 
 export interface IconRepair {
@@ -23,7 +25,7 @@ export const repairIcons = (path: string, content: string): IconRepair => {
     const clause = statement.importClause
     const bindings = clause?.namedBindings
     if (!clause || clause.isTypeOnly || !bindings || !ts.isNamedImports(bindings)) return []
-    return bindings.elements.filter((e) => !e.isTypeOnly && !EXPORTED.has((e.propertyName ?? e.name).text))
+    return bindings.elements.filter((e) => !e.isTypeOnly && !TYPE_NAMES.has((e.propertyName ?? e.name).text) && !EXPORTED.has((e.propertyName ?? e.name).text))
   })
   // Back to front, so earlier positions stay valid
   const repaired = [...missing].reverse().reduce(
