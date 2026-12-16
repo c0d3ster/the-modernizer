@@ -56,15 +56,57 @@ export const rehostUrl = (url: string, newRoot: string): string => {
   }
 }
 
-// Hosts shared by many businesses, where following a forwarded domain would crawl everyone's pages
+// Directories, booking platforms and social networks, on any country's domain: they list many businesses, so following
+// a forwarded domain there would crawl everyone's pages
 const SHARED_HOST =
-  /(^|\.)(facebook|fb|instagram|linkedin|twitter|x|tiktok|youtube|youtu|yelp|pinterest|nextdoor|linktr|google|godaddy|sedo|hugedomains|afternic|dan|angi|angieslist|bbb|thumbtack|homeadvisor|houzz|yellowpages|manta|mapquest|tripadvisor|opentable|toasttab|doordash|ubereats|grubhub|eventbrite|amazon|ebay|etsy|apple|microsoft|bing|wikipedia|reddit|github)\.(com|ee|org|net|be|me)$/
+  /(^|\.)(facebook|fb|instagram|linkedin|twitter|x|tiktok|youtube|youtu|yelp|pinterest|nextdoor|linktr|google|godaddy|sedo|hugedomains|afternic|dan|angi|angieslist|bbb|thumbtack|homeadvisor|houzz|yellowpages|manta|mapquest|tripadvisor|opentable|toasttab|doordash|ubereats|grubhub|eventbrite|amazon|ebay|etsy|apple|microsoft|bing|wikipedia|reddit|github|zocdoc|healthgrades|webmd|vitals|doximity|psychologytoday|realself|bark|porch|fresha|vagaro|booksy|mindbody|setmore|calendly|resy|groupon|citysearch|foursquare|superpages|whitepages|expertise|birdeye|trustpilot)\.[a-z]{2,}(\.[a-z]{2})?$/
 
-/** The site's real root when the seed URL redirected to another host, or null when it stayed or left for a shared one. */
+// Site builders: their own apex and www are the company's pages; a business's site is a subdomain of them
+const BUILDER_DOMAINS = ['wordpress.com', 'wix.com', 'wixsite.com', 'squarespace.com', 'weebly.com', 'godaddysites.com', 'shopify.com', 'myshopify.com', 'webflow.io', 'webflow.com', 'blogspot.com', 'square.site', 'carrd.co', 'strikingly.com', 'jimdo.com', 'jimdofree.com', 'site123.me', 'yolasite.com', 'business.site']
+
+const stripWww = (host: string): string => host.toLowerCase().replace(/^www\./, '')
+
+const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
+
+/** "staceyplumbingllc" for staceyplumbingllc.com, without the country or generic ending. */
+const nameOf = (host: string): string => {
+  const parts = host.split('.')
+  parts.pop()
+  if (parts.length > 1 && SECOND_LEVEL.has(parts[parts.length - 1] ?? '')) parts.pop()
+  return (parts.pop() ?? '').replace(/[^a-z0-9]/g, '')
+}
+
+const MIN_SHARED_PREFIX = 6
+
+/** One name contains the other, or they start alike ("staceyplumbingllc" and "staceyplumbing"). */
+const similarNames = (a: string, b: string): boolean => {
+  if (!a || !b) return false
+  if (a.includes(b) || b.includes(a)) return true
+  let shared = 0
+  while (shared < a.length && shared < b.length && a[shared] === b[shared]) shared++
+  return shared >= MIN_SHARED_PREFIX
+}
+
+/**
+ * The site's real root when the seed URL redirected to another host, or null when it stayed or went somewhere that
+ * isn't the business's own site. Followed: the same domain with or without www; the business's own subdomain on a site
+ * builder (a similar name); a new domain at its root. Not followed: directories and booking platforms, a builder's own
+ * apex or www, and a page deep inside some other site.
+ */
 export const movedSiteRoot = (seedUrl: string, finalUrl: string): string | null => {
   if (isSameDomain(finalUrl, seedUrl)) return null
   try {
-    return SHARED_HOST.test(new URL(unwrapWaybackUrl(finalUrl)).hostname) ? null : finalUrl
+    const final = new URL(unwrapWaybackUrl(finalUrl))
+    const seedHost = stripWww(new URL(unwrapWaybackUrl(seedUrl)).hostname)
+    const host = stripWww(final.hostname)
+    if (host === seedHost) return finalUrl
+    if (SHARED_HOST.test(host)) return null
+    const builder = BUILDER_DOMAINS.find((domain) => host === domain || host.endsWith(`.${domain}`))
+    if (builder) {
+      if (host === builder) return null
+      return similarNames(host.slice(0, -(builder.length + 1)).replace(/[^a-z0-9]/g, ''), nameOf(seedHost)) ? finalUrl : null
+    }
+    return /^\/?(index\.(html?|php))?$/i.test(final.pathname.replace(/\/+$/, '')) ? finalUrl : null
   } catch {
     return null
   }
