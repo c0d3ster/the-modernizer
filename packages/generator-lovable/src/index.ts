@@ -2,7 +2,8 @@ import { exec } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { MenuBlock, SiteSchema } from '@modernizer/schema'
+import type { SiteSchema } from '@modernizer/schema'
+import { buildLovablePrompt } from './brief.js'
 import { createLovableProject, outcomeOf } from './claude-session.js'
 import type { LovableProject } from './claude-session.js'
 
@@ -29,50 +30,6 @@ const openBrowser = (url: string): void => {
   exec(cmd, (err) => {
     if (err) process.stderr.write(`Couldn't open the browser (${err.message}). Open this file in it: ${file}\n`)
   })
-}
-
-// The menu in full: the original is drawn by the ordering vendor's script, so Lovable can't read it
-const describeMenu = ({ categories, orderUrl }: MenuBlock): string => {
-  const button = orderUrl ? `"Order online" button linking to ${orderUrl}` : 'no order button (the ordering link is still to come)'
-  const lines = categories.flatMap(({ name, description, items }) => [
-    `      ${name}${description ? ` (${description})` : ''}:`,
-    ...items.map((item) => `        - ${item.name}, ${item.price}${item.description ? `: ${item.description}` : ''}`),
-  ])
-  return [`    - menu, every item and price exactly as listed, ${button}:`, ...lines].join('\n')
-}
-
-export const buildLovablePrompt = (schema: SiteSchema): string => {
-  const { siteName, rootUrl, brandColors, pages, nav } = schema
-
-  const navItems = nav.map(n => n.label).join(', ')
-  const colorInfo = [
-    brandColors.primary && `primary: ${brandColors.primary}`,
-    brandColors.secondary && `secondary: ${brandColors.secondary}`,
-  ].filter(Boolean).join(', ')
-
-  const pageDescriptions = pages.map(p => {
-    const blockSummary = p.blocks
-      .map(b => (b.type === 'menu' ? describeMenu(b) : `    - ${b.type}${('heading' in b && b.heading) ? `: "${b.heading}"` : ''}`))
-      .join('\n')
-    return `  ${p.title} (${p.archetype}):\n${blockSummary}`
-  }).join('\n\n')
-
-  return `Recreate this website as a modern, responsive React + Tailwind CSS app.
-
-Site: ${siteName}
-Original URL: ${rootUrl}
-Brand colors: ${colorInfo || 'not specified'}
-Navigation: ${navItems}
-
-Pages:
-${pageDescriptions}
-
-Requirements:
-- Preserve all content, copy, and site structure exactly
-- Use the brand colors throughout
-- Clean, modern design system with consistent spacing and typography
-- Fully responsive for mobile and desktop
-- shadcn/ui components where appropriate`
 }
 
 /**
@@ -120,4 +77,5 @@ export const generateLovable = async (schema: SiteSchema, verbose = false): Prom
   return null
 }
 
+export { buildLovablePrompt } from './brief.js'
 export type { LovableProject } from './claude-session.js'

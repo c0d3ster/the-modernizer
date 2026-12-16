@@ -1,0 +1,124 @@
+import { htmlToText } from '@modernizer/schema'
+import type { ContentBlock, MenuBlock, PageSchema, SiteSchema } from '@modernizer/schema'
+
+// The menu in full: the original is drawn by the ordering vendor's script, so Lovable can't read it
+const describeMenu = ({ categories, orderUrl }: MenuBlock): string => {
+  const button = orderUrl ? `"Order online" button linking to ${orderUrl}` : 'no order button (the ordering link is still to come)'
+  const lines = categories.flatMap(({ name, description, items }) => [
+    `      ${name}${description ? ` (${description})` : ''}:`,
+    ...items.map((item) => `        - ${item.name}, ${item.price}${item.description ? `: ${item.description}` : ''}`),
+  ])
+  return [`    - menu, every item and price exactly as listed, ${button}:`, ...lines].join('\n')
+}
+
+const headingOf = (block: ContentBlock): string => ('heading' in block && block.heading ? `: "${block.heading}"` : '')
+
+const outlineBlock = (block: ContentBlock): string => (block.type === 'menu' ? describeMenu(block) : `    - ${block.type}${headingOf(block)}`)
+
+const isPresent = (line: string | false | undefined): line is string => Boolean(line)
+
+/** A block's own copy, one line per item. */
+const contentLines = (block: ContentBlock): string[] => {
+  switch (block.type) {
+    case 'hero':
+      return [block.subheading, block.ctaText && `Button: ${block.ctaText}${block.ctaUrl ? ` (${block.ctaUrl})` : ''}`].filter(isPresent)
+    case 'text_section':
+      return block.body.split(/\n+/)
+    case 'feature_grid':
+      return block.features.map((f) => `- ${f.title}${f.description ? `: ${f.description}` : ''}`)
+    case 'testimonial':
+      return block.testimonials.map((t) => `- "${t.quote}" (${[t.author, t.role].filter(Boolean).join(', ')})`)
+    case 'team_grid':
+      return block.members.map((m) => `- ${[m.name, m.role, m.bio, m.photoUrl].filter(Boolean).join(' | ')}`)
+    case 'cta':
+      return [block.subheading, `Button: ${block.ctaText} (${block.ctaUrl})`].filter(isPresent)
+    case 'contact_info':
+      return [block.phone, block.email, block.address].filter(isPresent)
+    case 'faq':
+      return block.items.flatMap((i) => [`Q: ${i.question}`, `A: ${i.answer}`])
+    case 'stats':
+      return block.stats.map((s) => `- ${s.value} ${s.label}`)
+    case 'image_gallery':
+      return block.images.map((i) => `- ${i.url}${i.caption ? ` (caption: ${i.caption})` : ''}`)
+    case 'pricing_table':
+      return block.tiers.map((t) => `- ${[t.name, t.price, t.description, ...t.features].filter(Boolean).join(' | ')}`)
+    case 'logo_cloud':
+      return block.logos.map((l) => `- ${l.name}: ${l.imageUrl}`)
+    case 'generic_section':
+      return [htmlToText(block.rawHtml)].filter(Boolean)
+    case 'embed':
+    case 'menu':
+      return []
+  }
+}
+
+const describeBlock = (block: ContentBlock): string => [outlineBlock(block), ...contentLines(block).map((line) => `      ${line.trim()}`)].join('\n')
+
+const pageHeading = (page: PageSchema): string => `  ${page.title} (${page.archetype}, ${page.url}):`
+
+const describePage = (page: PageSchema, schema: SiteSchema): string => {
+  const shown = JSON.stringify(page.blocks)
+  const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.pageUrl === page.url && !shown.includes(i.url.split('?')[0] ?? i.url))
+  return [
+    pageHeading(page),
+    ...page.blocks.map(describeBlock),
+    ...(photos.length ? ['    - photos on this page:', ...photos.map((p) => `      - ${p.url}${p.alt ? ` (${p.alt})` : ''}`)] : []),
+  ].join('\n')
+}
+
+const outlinePage = (page: PageSchema): string => [pageHeading(page), ...page.blocks.map(outlineBlock), '    (copy the text from the original page at that URL)'].join('\n')
+
+// Claude repeats the whole brief to Lovable word for word, so every character costs time
+const CONTENT_BUDGET = 30_000
+
+/** Pages in full until the budget runs out; later ones as an outline that points at the original. */
+const describePages = (schema: SiteSchema): string => {
+  let used = 0
+  return schema.pages
+    .map((page) => {
+      const full = describePage(page, schema)
+      if (used + full.length > CONTENT_BUDGET) return outlinePage(page)
+      used += full.length
+      return full
+    })
+    .join('\n\n')
+}
+
+const describeContact = ({ footer, pages }: SiteSchema): string => {
+  const block = pages.flatMap((p) => p.blocks).find((b) => b.type === 'contact_info')
+  const contact = { ...(block?.type === 'contact_info' ? { phone: block.phone, email: block.email, address: block.address } : {}), ...footer }
+  const lines = [
+    contact.phone && `Phone: ${contact.phone}`,
+    ...(footer?.otherPhones ?? []).map(({ label, number }) => `${label ? `${label} phone` : 'Other phone'}: ${number}`),
+    contact.email && `Email: ${contact.email}`,
+    contact.address && `Address: ${contact.address}`,
+    footer?.hours && `Hours: ${footer.hours}`,
+    footer?.license && `License: ${footer.license}`,
+    ...(footer?.socialLinks ?? []).map(({ platform, url }) => `${platform}: ${url}`),
+  ].filter(isPresent)
+  return lines.length ? `\nContact details (show them in the footer, and the phone in the header as a tap-to-call button):\n${lines.map((l) => `  ${l}`).join('\n')}\n` : ''
+}
+
+/** The brief Lovable builds from: the site's real copy, photos and contact details, not just its headings. */
+export const buildLovablePrompt = (schema: SiteSchema): string => {
+  const { siteName, rootUrl, brandColors, nav, logoUrl, heroImageUrl, tagline } = schema
+  const colorInfo = [brandColors.primary && `primary: ${brandColors.primary}`, brandColors.secondary && `secondary: ${brandColors.secondary}`].filter(Boolean).join(', ')
+
+  return `Recreate this website as a modern, responsive React + Tailwind CSS app.
+
+Site: ${siteName}
+${tagline ? `Tagline: ${tagline}\n` : ''}Original URL: ${rootUrl}
+Brand colors: ${colorInfo || 'not specified'}
+${logoUrl ? `Logo: ${logoUrl}\n` : ''}${heroImageUrl ? `Home hero photo: ${heroImageUrl}\n` : ''}Navigation: ${nav.map((n) => n.label).join(', ') || 'one link per page below'}
+${describeContact(schema)}
+Pages:
+${describePages(schema)}
+
+Requirements:
+- Preserve all content, copy, and site structure exactly
+- Use only facts given here or on the original site; never invent testimonials, reviews, phone numbers, prices or claims
+- Use the brand colors throughout
+- Clean, modern design system with consistent spacing and typography
+- Fully responsive for mobile and desktop
+- shadcn/ui components where appropriate`
+}
