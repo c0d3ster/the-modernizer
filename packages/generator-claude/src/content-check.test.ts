@@ -2,7 +2,7 @@ import { PageArchetype } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 import { describe, expect, it } from 'vitest'
 
-import { contentErrors, siteFacts } from './content-check.js'
+import { contentErrors, headerErrors, siteFacts } from './content-check.js'
 
 const schema: SiteSchema = {
   rootUrl: 'https://plumber.test/',
@@ -10,6 +10,7 @@ const schema: SiteSchema = {
   brandColors: { primary: '#1890d0' },
   nav: [],
   footer: { phone: '(540)-555-4348' },
+  images: [{ url: 'https://plumber.test/banner.jpg?w=512', kind: 'photo', isGraphic: true, pageUrl: 'https://plumber.test/', order: 0 }],
   pages: [
     {
       url: 'https://plumber.test/reviews',
@@ -20,6 +21,14 @@ const schema: SiteSchema = {
   ],
 }
 const check = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(schema))
+
+describe('headerErrors', () => {
+  it('reports an inner page that writes its own title band', () => {
+    expect(headerErrors([{ path: 'src/app/services/page.tsx', content: '<section className="bg-primary"><h1>Services</h1></section>' }])).toHaveLength(1)
+    expect(headerErrors([{ path: 'src/app/about/page.tsx', content: '<PageHeader title="About" />' }])).toEqual([])
+    expect(headerErrors([{ path: 'src/app/about/page.tsx', content: '<PageHeader title="About"><Button /></PageHeader>' }])).toHaveLength(1)
+  })
+})
 
 describe('contentErrors', () => {
   it('accepts real quotes, shortened ones and the real phone number', () => {
@@ -34,6 +43,12 @@ describe('contentErrors', () => {
     expect(check(`const a = { quote: "${fake}" }`)).toHaveLength(1)
     expect(check(`const a = <p>&ldquo;${fake}&rdquo;</p>`)).toHaveLength(1)
     expect(check(`const a = <blockquote><p>${fake}</p></blockquote>`)).toHaveLength(1)
+  })
+
+  it('reports a graphic whose frame crops it', () => {
+    expect(check('const a = <Image src="https://plumber.test/banner.jpg?w=900" fill className="object-cover" />')).toHaveLength(1)
+    expect(check('const a = <Image src="https://plumber.test/banner.jpg" className="h-auto w-full object-contain" />')).toEqual([])
+    expect(check('const a = <Image src="https://plumber.test/van.jpg" fill className="object-cover" />')).toEqual([])
   })
 
   it('reports empty call links and numbers that are not the business\'s', () => {

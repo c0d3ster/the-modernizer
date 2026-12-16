@@ -25,11 +25,12 @@ export const ICON_GUARDRAIL =
 
 export const PROVIDED_PRIMITIVES = `These files are generated deterministically and already correct — do NOT generate them, and do NOT redefine the components they export:
 - package.json, next.config.ts, tsconfig.json, postcss.config.mjs
-- src/app/layout.tsx (fonts, metadata and share tags, Navbar + <main> + Footer) and src/app/icon.svg (favicon)
+- src/app/layout.tsx (fonts, metadata and share tags, Navbar + <main> + Footer) and src/app/icon.svg (favicon, made from the header logo)
 - src/app/globals.css — defines the full shadcn CSS variable theme (\`--color-primary\`, \`--color-card\`, \`--color-border\`, etc.) mapped from the site's brand colors, plus \`@layer base\` rules. It also sets the neutrals and corner radii for this business type, \`font-sans\` (body) and \`font-heading\` (h1-h3 use it automatically) from the next/font variables \`--font-body\` and \`--font-display\`, and \`--radius-button\` used by the Button primitive. Use Tailwind classes like \`bg-primary\`, \`text-primary-foreground\`, \`bg-card\`, \`border\`, \`bg-muted\`, \`text-muted-foreground\`, \`bg-accent\` throughout for consistent theming — do not invent your own color variables or write a competing global CSS reset.
 - \`bg-secondary\` and \`bg-muted\` are LIGHT neutrals here, not the brand's second color. Pair every surface with its own text token (\`bg-secondary\` with \`text-secondary-foreground\`); for a dark section or footer use \`bg-foreground text-background\`. Never put \`text-background\` on a light surface.
 - src/lib/utils.ts (cn helper)
 - src/components/site/eyebrow.tsx — \`import { Eyebrow } from '@/components/site/eyebrow'\`; the one label style used above headings, on light sections and colored bands alike. Takes only children; do not restyle it
+- src/components/site/page-header.tsx — \`import { PageHeader } from '@/components/site/page-header'\`; the title band that opens every inner page: \`<PageHeader eyebrow="..." title="..." subtitle="..." />\`. It takes text only, no buttons. It already renders the h1, the Eyebrow and the divider
 - src/components/site/menu-category-nav.tsx — \`import { MenuCategoryNav } from '@/components/site/menu-category-nav'\`; sticky category links for a menu page
 - src/components/ui/button.tsx, badge.tsx, card.tsx, accordion.tsx, avatar.tsx, separator.tsx (shadcn primitives, with \`asChild\`/Slot support where applicable) — import them from \`@/components/ui/<name>\`, do not redeclare them
 Assume \`class-variance-authority\`, \`clsx\`, \`tailwind-merge\`, \`lucide-react\`, and the \`@radix-ui/*\` packages are already installed.`
@@ -61,6 +62,13 @@ const logoFeatureRule = (width: number | undefined): string =>
     ? `The logo file is only ${width}px wide: never show it wider than ${width}px anywhere, or it turns blurry. ${LOGO_HERO_RULE.replace('(about max-w-md)', `(at most ${width}px wide)`)}`
     : LOGO_HERO_RULE
 
+/** One image as a prompt line: its URL, what it shows, and whether it may be cropped. */
+export const formatPhoto = ({ url, description, alt, isGraphic }: SiteImage): string =>
+  `- ${url}${(description ?? alt) ? ` (shows: ${description ?? alt})` : ''}${isGraphic ? ' [GRAPHIC: never crop]' : ''}`
+
+export const GRAPHIC_RULE =
+  'An image marked [GRAPHIC: never crop] is a banner, sign, scan or illustration. Show all of it: give `next/image` a `width` and `height` with `h-auto w-full object-contain`, or an `object-contain` box. Never use `object-cover`, a fixed photo frame or a background for it, and never present it as a photo of the team or the work. The same file with another `?w=` is the same graphic. Write alt text from what an image "shows"; without that, keep it generic and never guess what is in it.'
+
 /** The logo and the site's own photos, so the new site shows the real business instead of stock or nothing. */
 export const formatImages = (schema: SiteSchema): string => {
   const logo = schema.images?.find((i) => i.url === schema.logoUrl)
@@ -72,7 +80,8 @@ export const formatImages = (schema: SiteSchema): string => {
       : '- Logo: none found. Set the site name as a text wordmark in the heading font.',
     schema.heroImageUrl && `- Home hero photo (already chosen as the best of the site's photos): ${schema.heroImageUrl}`,
     photos.length > 0 &&
-      `- Other photos from the site, in page order. Use them where a section benefits from a picture (about, team, services, a gallery); never repeat one, and leave out any that would not fit:\n${photos.map((p) => `  - ${p.url}${p.alt ? ` (${p.alt})` : ''}`).join('\n')}`,
+      `- Other photos from the site, in page order. Use them where a section benefits from a picture (about, team, services, a gallery); never repeat one, and leave out any that would not fit:\n${photos.map((p) => `  ${formatPhoto(p)}`).join('\n')}`,
+    `- ${GRAPHIC_RULE}`,
   ]
   return lines.filter(Boolean).join('\n')
 }

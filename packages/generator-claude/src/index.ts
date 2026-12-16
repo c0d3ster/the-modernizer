@@ -8,16 +8,17 @@ import {
   generatePostcss,
   generateGlobalsCss,
   collectImageHostnames,
-  generateIconSvg,
+  generateFavicon,
   resolvePalette,
 } from '@modernizer/generator-config'
 import { copyDeterministicComponents } from './component-copier.js'
-import { contentErrors, siteFacts } from './content-check.js'
+import { contentErrors, headerErrors, siteFacts } from './content-check.js'
 import { callClaudeForFiles, costForUsage, getUsageTotals, resetUsageTotals, type GeneratedFile } from './llm-client.js'
 import { mapWithConcurrency } from './concurrency.js'
 import { buildShellPrompt } from './prompts/shell-prompt.js'
 import { buildPagePrompt } from './prompts/page-prompt.js'
 import { fillMissingHeroImages } from './hero-image.js'
+import { isHomePage } from './route-utils.js'
 import { extractDesignSystemSpec } from './design-system.js'
 import { profileFor, verticalOf } from '@modernizer/design-guide'
 import { demoteMainLandmark, generateClaudeLayout } from './layout.js'
@@ -64,7 +65,10 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
     const firstPageFiles = await callClaudeForFiles(buildPagePrompt(schema, firstPage, designSystemSpec), firstPage.title, callOptions)
     const restPageFiles = (
       await mapWithConcurrency(restPages, PAGE_CONCURRENCY, (page) =>
-        callClaudeForFiles(buildPagePrompt(schema, page, designSystemSpec), page.title, callOptions)
+        callClaudeForFiles(buildPagePrompt(schema, page, designSystemSpec), page.title, {
+          verbose,
+          check: (files) => [...contentErrors(files, facts), ...(isHomePage(schema, page) ? [] : headerErrors(files))],
+        })
       )
     ).flat()
     pageFiles = [...firstPageFiles, ...restPageFiles]
@@ -74,7 +78,7 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   const claudeFiles: GeneratedFile[] = [...shellFiles, ...pageFiles.map((f) => (f.path.endsWith('page.tsx') ? { ...f, content: demoteMainLandmark(f.content) } : f))]
   const theme = profileFor(verticalOf(schema)).theme
 
-  const deterministicComponents = await copyDeterministicComponents()
+  const deterministicComponents = await copyDeterministicComponents({ uppercaseHeadings: /^- Section heading:.*\buppercase\b/m.test(designSystemSpec) })
   const deterministicFiles: GeneratedFile[] = [
     { path: 'package.json', content: generatePackageJson(schema) },
     { path: 'next.config.ts', content: generateNextConfig(collectImageHostnames(schema)) },
@@ -83,7 +87,7 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
     { path: 'src/app/globals.css', content: generateGlobalsCss(schema.brandColors, theme) },
     { path: 'src/app/layout.tsx', content: generateClaudeLayout(schema) },
     // Next.js links src/app/icon.svg itself; without one browsers 404 on /favicon.ico
-    { path: 'src/app/icon.svg', content: generateIconSvg(schema.siteName, resolvePalette(schema.brandColors, theme)) },
+    { path: 'src/app/icon.svg', content: await generateFavicon(schema, resolvePalette(schema.brandColors, theme)) },
     ...deterministicComponents,
     // docs/ is where every human-facing artifact of the modernization effort lands (design
     // system today; the modernization report will join it once that exists) — not under src/

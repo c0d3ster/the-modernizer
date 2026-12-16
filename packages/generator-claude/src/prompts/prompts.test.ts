@@ -92,11 +92,11 @@ describe('layout lessons in the page prompts', () => {
     expect(task).toContain('## Menu Favorites (real items from the menu at /order')
     expect(task).toContain('- Latte, $5.04+')
     expect(task).toContain('Never place two photo-only grids')
-    expect(task).not.toContain('compact, styled title band')
+    expect(task).not.toContain('Open with the provided `PageHeader`')
   })
 
   it('keeps inner page headers compact and puts a menu on screen first', () => {
-    expect(buildPagePrompt(schema, gallery, '').task).toContain('compact, styled title band')
+    expect(buildPagePrompt(schema, gallery, '').task).toContain('Open with the provided `PageHeader`')
     expect(buildPagePrompt(schema, gallery, '').task).not.toContain('sticky category bar')
     expect(buildPagePrompt(schema, menuPage, '').task).toContain('sticky category bar')
   })
@@ -168,14 +168,14 @@ describe('home and menu page rules', () => {
   it('treats the page at the root URL\'s own route as the home page', () => {
     const home = pageOf('https://example.com/home', PageArchetype.Home)
     const { task } = buildPagePrompt(site({ rootUrl: 'https://example.com/home', pages: [home, pageOf('https://example.com/about', PageArchetype.About)] }), home, '')
-    expect(task).not.toContain('compact, styled title band')
+    expect(task).not.toContain('Open with the provided `PageHeader`')
     expect(task).toContain('Order the home page sections')
   })
 
   it('treats the Home archetype as home when no page is at the root route', () => {
     const home = pageOf('https://example.com/welcome', PageArchetype.Home)
     const { task } = buildPagePrompt(site({ pages: [home] }), home, '')
-    expect(task).not.toContain('compact, styled title band')
+    expect(task).not.toContain('Open with the provided `PageHeader`')
   })
 
   it('orders a cafe home with its menu favorites and any other vertical by its own profile', () => {

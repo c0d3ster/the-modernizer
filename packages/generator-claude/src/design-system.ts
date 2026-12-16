@@ -34,8 +34,6 @@ export const DesignSystemSpecSchema = z.object({
     secondary: z.string(),
   }),
   heroTreatment: z.string(),
-  // Optional so a hand-off written without it still validates; inner pages fall back to the prompt's rule
-  pageHeader: z.string().optional(),
   iconPresentation: z.string(),
   hoverTransition: z.string(),
   gridLayouts: z.string(),
@@ -68,10 +66,7 @@ const serializeDesignSystemSpec = (spec: DesignSystemSpec): string =>
 
 ## Hero Section Treatment
 - ${spec.heroTreatment}
-${spec.pageHeader ? `
-## Inner Page Title Band
-- ${spec.pageHeader}
-` : ''}
+
 ## Icon Presentation
 - ${spec.iconPresentation}
 

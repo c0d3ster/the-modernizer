@@ -57,7 +57,6 @@ Generate exactly these three outputs:
       "secondary": string            // shadcn Button variant/size for secondary CTAs
     },
     "heroTreatment": string,        // home hero: background style (image overlay direction/opacity, or solid/gradient), text alignment, min-height
-    "pageHeader": string,           // the compact title band every inner page opens with: background, padding (about py-10 sm:py-12), h1, divider and subtitle classes
     "iconPresentation": string,     // container shape/size/background if icons are boxed, or bare sizing if not
     "hoverTransition": string,      // hover/transition convention used throughout, e.g. "transition-colors duration-200"
     "gridLayouts": string,          // column counts + gap classes for 2/3/4-column grids
