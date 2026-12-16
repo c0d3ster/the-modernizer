@@ -16,6 +16,7 @@ import { extractCandidateColors } from './color-extractor.js'
 import type { ColorCandidate } from './color-extractor.js'
 import { fetchLinkedCss } from './css-fetcher.js'
 import { imageInventory, isNamedLogo } from './image-inventory.js'
+import { describeImages } from './describe-images.js'
 import { chooseHeroImage } from './hero-choice.js'
 import { contactInfo, navItems, socialLinks } from './site-content.js'
 import { tidyHomeBlocks } from './tidy-home.js'
@@ -153,11 +154,12 @@ export const extract = async (
   const nav = siteData.nav.length ? siteData.nav : navItems(homePage)
   if (!footer?.phone) console.warn('  [warn] no phone number found in the header or footer')
 
-  // --- deterministic image inventory, then one vision call to pick the hero photo ---
-  const { images, logoUrl: logoInHtml } = imageInventory(uniqueResults.map((r) => ({ url: r.finalUrl || r.url, rawHtml: r.rawHtml })))
+  // --- deterministic image inventory, then a look at the photos, then one vision call to pick the hero ---
+  const { images: found, logoUrl: logoInHtml } = imageInventory(uniqueResults.map((r) => ({ url: r.finalUrl || r.url, rawHtml: r.rawHtml })))
   const logoUrl = logoInHtml && isNamedLogo(logoInHtml) ? logoInHtml : (options.headerLogoUrl ?? logoInHtml)
+  const images = await describeImages(found, siteData.siteName)
   const heroImageUrl = await chooseHeroImage(images, rootUrl, siteData.siteName)
-  console.log(`  images: ${images.length} found, logo ${logoUrl ? 'found' : 'not found'}, hero ${heroImageUrl ?? 'none suitable'}`)
+  console.log(`  images: ${images.length} found (${images.filter((i) => i.isGraphic).length} graphics, never cropped), logo ${logoUrl ? 'found' : 'not found'}, hero ${heroImageUrl ?? 'none suitable'}`)
   // The home page's own hero goes first, without duplicate bands around it, and shows the chosen photo
   const home = pages[0]
   if (home) home.blocks = tidyHomeBlocks(home.blocks, heroImageUrl)

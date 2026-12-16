@@ -65,6 +65,10 @@ export interface SiteImage {
   width?: number
   height?: number
   kind: SiteImageKind
+  // What a model saw in the image; more reliable than the old site's alt text
+  description?: string
+  // A banner, sign, scan or illustration: shown whole, never cropped into a photo frame
+  isGraphic?: boolean
   pageUrl: string
   // Order on its page, from the top
   order: number

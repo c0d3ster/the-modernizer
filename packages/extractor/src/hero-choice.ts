@@ -39,7 +39,7 @@ export const heroScore = (image: SiteImage, homeUrl: string): number => {
 export const heroCandidates = (images: readonly SiteImage[], homeUrl: string): SiteImage[] => {
   const seenAlt = new Set<string>()
   return images
-    .filter((i) => i.kind === 'photo' && !isStrip(i))
+    .filter((i) => i.kind === 'photo' && !i.isGraphic && !isStrip(i))
     .map((image) => ({ image, score: heroScore(image, homeUrl) }))
     .filter(({ score }) => score > -3)
     .sort((a, b) => b.score - a.score)
