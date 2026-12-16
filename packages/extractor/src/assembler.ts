@@ -19,6 +19,7 @@ import { imageInventory, isNamedLogo } from './image-inventory.js'
 import { describeImages } from './describe-images.js'
 import { chooseHeroImage } from './hero-choice.js'
 import { contactInfo, navItems, socialLinks } from './site-content.js'
+import { formerHosts, rehostLinks } from './former-host.js'
 import { tidyHomeBlocks, withoutGraphicBackgrounds } from './tidy-home.js'
 import type { CrawlResult } from '@modernizer/schema'
 
@@ -151,7 +152,11 @@ export const extract = async (
 
   const homePage = { url: rootUrl, rawHtml: first.rawHtml }
   const footer = mergeContact(siteData.footer, { ...contactInfo(chromeHtml), socialLinks: socialLinks([homePage]) })
-  const nav = siteData.nav.length ? siteData.nav : navItems(homePage)
+  const former = formerHosts(first.url, rootUrl, uniqueResults.length)
+  const rehost = rehostLinks(rootUrl, former)
+  // Links written with the host the site moved away from now point at the new one
+  const nav = rehost.nav(siteData.nav.length ? siteData.nav : navItems(homePage))
+  if (former.length) for (const page of pages) page.blocks = page.blocks.map(rehost.block)
   if (!footer?.phone) console.warn('  [warn] no phone number found in the header or footer')
 
   // --- deterministic image inventory, then a look at the photos, then one vision call to pick the hero ---

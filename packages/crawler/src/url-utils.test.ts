@@ -230,6 +230,17 @@ describe('movedSiteRoot', () => {
     expect(movedSiteRoot('https://plumber.com/', 'https://www.angi.com/companylist/x')).toBeNull()
     expect(movedSiteRoot('https://plumber.com/', 'https://www.bbb.org/us/va/x')).toBeNull()
   })
+
+  it('follows a business\'s own subdomain on a builder and a move to a new domain, but not a directory or a builder\'s own site', () => {
+    expect(movedSiteRoot('https://staceyplumbingllc.com/', 'https://staceyplumbing.wordpress.com/')).toBe('https://staceyplumbing.wordpress.com/')
+    expect(movedSiteRoot('https://plumber.com/', 'https://example.org/')).toBe('https://example.org/')
+    expect(movedSiteRoot('https://plumber.com/', 'https://www.zocdoc.com/practice/x')).toBeNull()
+    expect(movedSiteRoot('https://plumber.com/', 'https://www.yelp.co.uk/biz/plumber')).toBeNull()
+    expect(movedSiteRoot('https://plumber.com/', 'https://wordpress.com/typo/?subdomain=plumber')).toBeNull()
+    expect(movedSiteRoot('https://plumber.com/', 'https://www.wix.com/')).toBeNull()
+    expect(movedSiteRoot('https://plumber.com/', 'https://other-business.wordpress.com/')).toBeNull()
+    expect(movedSiteRoot('https://plumber.com/', 'https://example.org/deep/page')).toBeNull()
+  })
 })
 
 describe('isInfrastructureUrl', () => {
