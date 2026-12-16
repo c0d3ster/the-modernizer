@@ -40,4 +40,38 @@ describe('contentErrors', () => {
     expect(check('const a = <a href="tel:">Call</a>')).toHaveLength(1)
     expect(check('const a = <a href="tel:5405550000">Call</a>')).toHaveLength(1)
   })
+
+  it('accepts a tel: link whose number only appears in the original markup, and international numbers', () => {
+    const uk: SiteSchema = {
+      ...schema,
+      footer: { phone: '020 7946 0958' },
+      pages: [{ ...schema.pages[0]!, blocks: [{ type: 'generic_section', rawHtml: '<a href="tel:5405559999">Call sales</a>' }] }],
+    }
+    const run = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(uk))
+    expect(run('const a = <a href="tel:5405559999">Call</a>')).toEqual([])
+    expect(run('const a = <a href="tel:02079460958">Call</a>')).toEqual([])
+    expect(run('const a = <a href="tel:+442079460958">Call</a>')).toEqual([])
+    expect(run('const a = <a href="tel:5405550000">Call</a>')).toHaveLength(1)
+  })
+
+  it('ignores tel: prefixes that are built at run time or compared', () => {
+    expect(check("const a = <a href={'tel:' + phone}>Call</a>")).toEqual([])
+    expect(check('const a = <a href={`tel:+1${digits}`}>Call</a>')).toEqual([])
+    expect(check("const a = links.filter((href) => href.startsWith('tel:'))")).toEqual([])
+    expect(check("const a = <a href={'tel:'}>Call</a>")).toHaveLength(1)
+  })
+
+  it('leaves the author line of a blockquote out of the quote', () => {
+    const real = '<blockquote><p>Top notch service, fast, and very skilled.</p><footer>Jane D., Google review</footer></blockquote>'
+    expect(check(`const a = ${real}`)).toEqual([])
+  })
+
+  it('catches invented testimonials under any key, and keeps services and team members clear', () => {
+    const fake = 'Stacey did an amazing job and I would recommend them to anyone'
+    expect(check(`const testimonials = [{ text: '${fake}', author: 'Bob' }]`)).toHaveLength(1)
+    expect(check(`const a = { 'quote': '${fake}' }`)).toHaveLength(1)
+    expect(check(`const reviews = ['${fake}']`)).toHaveLength(1)
+    expect(check(`const services = [{ name: 'Drains', description: '${fake}' }]`)).toEqual([])
+    expect(check(`const a = { paragraphs: ['${fake}'] }`)).toEqual([])
+  })
 })
