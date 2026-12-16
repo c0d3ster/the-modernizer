@@ -28,8 +28,9 @@ describe('chooseBrand', () => {
 })
 
 describe('withColorSource', () => {
-  const schema: SiteSchema = { rootUrl: 'https://x.test/', siteName: 'X', brandColors: { primary: '#aa0000', secondary: '#ffaa00', background: '#ffffff' }, brandOptions: { logo: { primary: '#1880b0' } }, nav: [], pages: [] }
+  const schema: SiteSchema = { rootUrl: 'https://x.test/', siteName: 'X', brandColors: { primary: '#aa0000', secondary: '#ffaa00', accent: '#00aa00', background: '#ffffff' }, brandOptions: { logo: { primary: '#1880b0' } }, nav: [], pages: [] }
   it('switches a saved schema without leaving the old secondary behind', () => {
+    // The old accent would be the highlight when there is no secondary
     expect(withColorSource(schema, 'logo').brandColors).toEqual({ primary: '#1880b0', background: '#ffffff' })
     expect(withColorSource(schema, 'auto')).toBe(schema)
     expect(withColorSource(schema, 'site')).toBe(schema)

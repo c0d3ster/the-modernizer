@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { logoColors, orderSamples, roundedHex } from './rendered-colors.js'
+import { largestLogoFile, logoColors, orderSamples, roundedHex } from './rendered-colors.js'
 
 const pixels = (...runs: [number[], number][]): number[] => runs.flatMap(([rgba, count]) => Array.from({ length: count }, () => rgba).flat())
 
@@ -9,6 +9,14 @@ describe('roundedHex', () => {
     // Facebook's icon blue used to come out as #086800, a green
     expect(roundedHex(8, 102, 255)).toBe('#0868ff')
     expect(roundedHex(0, 0, 0)).toBe('#000000')
+  })
+})
+
+describe('largestLogoFile', () => {
+  it('prefers the largest srcset file over the thumbnail the browser loaded', () => {
+    const src = 'https://x.test/wp-content/uploads/acme-300x100.png'
+    expect(largestLogoFile({ src, srcset: 'https://x.test/wp-content/uploads/acme-300x100.png 300w, /wp-content/uploads/acme.png 900w' })).toBe('https://x.test/wp-content/uploads/acme.png')
+    expect(largestLogoFile({ src, srcset: '' })).toBe(src)
   })
 })
 

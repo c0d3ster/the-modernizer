@@ -182,8 +182,31 @@ export const logoColors = (pixels: readonly number[]): ColorSample[] => {
     .sort((a, b) => b.weight - a.weight)
 }
 
+interface HeaderLogo {
+  src: string
+  srcset: string
+}
+
+/** The file the browser loaded, or the largest one its srcset offers: currentSrc is often a thumbnail of the same logo. */
+export const largestLogoFile = ({ src, srcset }: HeaderLogo): string => {
+  const largest = srcset
+    .split(/,\s+(?=\S)/)
+    .map((part) => {
+      const [url = '', descriptor = '1x'] = part.trim().split(/\s+/)
+      return { url, size: Number.parseFloat(descriptor) || 1 }
+    })
+    .filter(({ url }) => url)
+    .sort((a, b) => b.size - a.size)[0]
+  if (!largest) return src
+  try {
+    return new URL(largest.url, src).toString()
+  } catch {
+    return src
+  }
+}
+
 /** Runs in the page: the header image named like a logo, else the one linking home. */
-const findHeaderLogo = ({ socialLink, networkName }: { socialLink: string; networkName: string }): string | null => {
+const findHeaderLogo = ({ socialLink, networkName }: { socialLink: string; networkName: string }): HeaderLogo | null => {
   const social = new RegExp(socialLink.replace(/\./g, '\\.'), 'i')
   const network = new RegExp(networkName, 'i')
   const images = [...document.querySelectorAll<HTMLImageElement>('header img, nav img, [role=banner] img')].filter((img) => {
@@ -197,7 +220,7 @@ const findHeaderLogo = ({ socialLink, networkName }: { socialLink: string; netwo
     return anchor !== null && anchor.origin === location.origin && anchor.pathname === '/'
   })
   const logo = named ?? linksHome
-  return logo ? logo.currentSrc || logo.src : null
+  return logo ? { src: logo.currentSrc || logo.src, srcset: logo.getAttribute('srcset') ?? '' } : null
 }
 
 /** The logo's pixels at a small size. Passed in as a data URL, since a cross-origin image taints the canvas. */
@@ -251,7 +274,8 @@ export const sampleRenderedBrand = async (url: string, { headless = true, logoUr
     await page.goto(url, { waitUntil: 'load', timeout: 30_000 })
     await page.waitForTimeout(1500)
     const raw = await page.evaluate(measureColors, { ignored: PLATFORM_CHROME_SELECTOR, socialLink: SOCIAL_LINK, socialClass: SOCIAL_CLASS, pageLevel: PAGE_LEVEL, socialMaxArea: SOCIAL_WRAPPER_MAX_AREA })
-    const headerLogoUrl = await page.evaluate(findHeaderLogo, { socialLink: SOCIAL_LINK, networkName: NETWORK_NAME })
+    const headerLogo = await page.evaluate(findHeaderLogo, { socialLink: SOCIAL_LINK, networkName: NETWORK_NAME })
+    const headerLogoUrl = headerLogo ? largestLogoFile(headerLogo) : null
     // The HTML's logo is the largest file it offers; the header may show a thumbnail with blended edges
     const source = logoUrl && NAMED_LOGO.test(logoUrl) ? logoUrl : (headerLogoUrl ?? logoUrl)
     const pixels = source ? await readLogoPixels(context, page, source).catch((): number[] => []) : []

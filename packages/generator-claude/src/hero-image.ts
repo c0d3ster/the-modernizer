@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { isGraphicUrl } from '@modernizer/schema'
 import type { PageSchema, SiteSchema } from '@modernizer/schema'
 
 // "Nano Banana 2" — Gemini's current fast/cheap image tier. Deliberately not the Pro
@@ -85,24 +86,26 @@ export const fillMissingHeroImages = async (schema: SiteSchema, outDir: string, 
   const processPage = async (page: PageSchema): Promise<PageSchema> => {
     const blocks = await Promise.all(
       page.blocks.map(async (block) => {
-        if (block.type !== 'hero' || block.backgroundImageUrl) return block
-
-        if (page.ogImage) return { ...block, backgroundImageUrl: page.ogImage }
+        if (block.type !== 'hero') return block
+        // A graphic (a name banner) is cropped by a full-bleed background, so it counts as no image at all
+        const { backgroundImageUrl, ...bare } = block
+        if (backgroundImageUrl && !isGraphicUrl(backgroundImageUrl, schema.images)) return block
+        if (page.ogImage && !isGraphicUrl(page.ogImage, schema.images)) return { ...bare, backgroundImageUrl: page.ogImage }
 
         if (!process.env['GEMINI_API_KEY']) {
           skippedForMissingKey = true
-          return block
+          return bare
         }
 
         const imageBytes = await requestHeroImageBytes(buildHeroImagePrompt(schema))
-        if (!imageBytes) return block
+        if (!imageBytes) return bare
 
         const fileName = `generated-hero-${generatedCount++}.jpg`
         await mkdir(join(outDir, 'public', 'generated'), { recursive: true })
         await writeFile(join(outDir, 'public', 'generated', fileName), imageBytes)
         if (verbose) process.stdout.write(`  Generated hero image for "${page.title}" via Gemini\n`)
 
-        return { ...block, backgroundImageUrl: `/generated/${fileName}` }
+        return { ...bare, backgroundImageUrl: `/generated/${fileName}` }
       })
     )
     return { ...page, blocks }

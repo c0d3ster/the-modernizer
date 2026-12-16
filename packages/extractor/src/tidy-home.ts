@@ -1,4 +1,5 @@
-import type { ContentBlock, HeroBlock } from '@modernizer/schema'
+import { isGraphicUrl } from '@modernizer/schema'
+import type { ContentBlock, HeroBlock, SiteImage } from '@modernizer/schema'
 
 // Page builders often leave the home page with leftovers around the hero: a stray block that
 // repeats the hero's own text, or two hero bands in a row (an SEO title band, then the real one).
@@ -57,3 +58,11 @@ export const tidyHomeBlocks = (input: readonly ContentBlock[], heroImageUrl?: st
   if (heroImageUrl) hero = { ...hero, backgroundImageUrl: heroImageUrl }
   return [hero, ...before, ...rest]
 }
+
+/** A hero background that is really a graphic (a name banner) would be cropped to fill the band, so the hero goes without it. */
+export const withoutGraphicBackgrounds = (blocks: readonly ContentBlock[], images: readonly SiteImage[] | undefined): ContentBlock[] =>
+  blocks.map((block) => {
+    if (block.type !== 'hero' || !block.backgroundImageUrl || !isGraphicUrl(block.backgroundImageUrl, images)) return block
+    const { backgroundImageUrl: _graphic, ...hero } = block
+    return hero
+  })

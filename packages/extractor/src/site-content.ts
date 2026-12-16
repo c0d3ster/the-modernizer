@@ -54,6 +54,9 @@ const SOCIAL_DOMAINS: Record<string, string> = {
 // Share buttons and embeds link to the network, not to the business's profile
 const SHARE_LINK = /sharer|\/share(?:article|-offsite)?\b|share\?|shareArticle|intent\/|\/plugins\/|\/dialog\/|\/pin\/create/i
 
+// One video or post, not the business's profile or channel
+const SINGLE_POST = /^\/(?:watch|shorts|embed|live|posts?|status(?:es)?|p|reels?|tv|videos?|photos?|pin|permalink\.php|story\.php|hashtag)(?:\/|$)|\/(?:posts|videos|status|reel|p)\/\d|\/(?:video|photo)\/\d/i
+
 const GENERIC_FONTS = new Set([
   'serif',
   'sans-serif',
@@ -262,6 +265,8 @@ export const socialLinks = (pages: readonly SitePage[]): SocialLink[] => {
       const platform = domain ? SOCIAL_DOMAINS[domain] : undefined
       // A bare network homepage isn't a profile
       if (!platform || found.has(platform) || new URL(url).pathname.replace(/\/+$/, '') === '') continue
+      // youtu.be only ever links a single video
+      if (host === 'youtu.be' || SINGLE_POST.test(new URL(url).pathname)) continue
       found.set(platform, url)
     }
   }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { ContentBlock } from '@modernizer/schema'
 
-import { tidyHomeBlocks } from './tidy-home.js'
+import { tidyHomeBlocks, withoutGraphicBackgrounds } from './tidy-home.js'
 
 const about: ContentBlock = { type: 'text_section', heading: 'About', body: 'We have cooked here since the old days.' }
 
@@ -46,5 +46,20 @@ describe('tidyHomeBlocks SEO headings', () => {
     const [, gallery, text] = tidyHomeBlocks(blocks)
     expect(gallery).toMatchObject({ heading: 'Brant Plumbing' })
     expect(text).toMatchObject({ heading: 'Areas - we serve' })
+  })
+})
+
+describe('withoutGraphicBackgrounds', () => {
+  it('drops a hero background that is a graphic and keeps a photo', () => {
+    const images = [{ url: 'https://x.test/banner.jpg?w=512', kind: 'photo' as const, isGraphic: true, pageUrl: 'https://x.test/', order: 0 }]
+    const [banner, photo] = withoutGraphicBackgrounds(
+      [
+        { type: 'hero', heading: 'A', backgroundImageUrl: 'https://x.test/banner.jpg?w=1200' },
+        { type: 'hero', heading: 'B', backgroundImageUrl: 'https://x.test/van.jpg' },
+      ],
+      images
+    )
+    expect(banner).toEqual({ type: 'hero', heading: 'A' })
+    expect(photo).toMatchObject({ backgroundImageUrl: 'https://x.test/van.jpg' })
   })
 })
