@@ -26,6 +26,10 @@ describe('buildLovablePrompt', () => {
     for (const text of ['Family owned since 2003.', 'Top notch & fast', '(540)-555-4348', 'Sales phone: (540)-555-8613', 'Mon-Fri 8-3:30', 'License# 1']) expect(brief).toContain(text)
   })
 
+  it('asks for the design credit', () => {
+    expect(buildLovablePrompt(site([]))).toContain('"Website design by c0d3ster"')
+  })
+
   it('asks for the header logo as the favicon, when there is a logo', () => {
     expect(buildLovablePrompt({ ...site([]), logoUrl: 'https://plumber.test/logo.png' })).toContain('same logo as the favicon')
     expect(buildLovablePrompt(site([]))).not.toContain('favicon')

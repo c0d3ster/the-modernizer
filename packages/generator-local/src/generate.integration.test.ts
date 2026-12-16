@@ -182,6 +182,11 @@ describe('generateSite', () => {
       expect(navLiteral).not.toContain('https://example-bakery.com')
     })
 
+    it('credits the designer in the footer', async () => {
+      expect(await read('src/components/layout/Footer.tsx')).toContain('<SiteCredit />')
+      expect(await read('src/components/layout/SiteCredit.tsx')).toContain('https://c0d3ster.com')
+    })
+
     it('adds share tags and a favicon', async () => {
       const layout = await read('src/app/layout.tsx')
       expect(layout).toContain('metadataBase: new URL("https://example-bakery.com")')

@@ -29,7 +29,7 @@ Every generator takes its look from the site's **vertical** (dental, legal, home
 | `--claude` | `@modernizer/generator-claude` | Writes a complete Next.js project with the Claude API: one call designs the navbar, footer and design system, then one call per page. Needs `ANTHROPIC_API_KEY`; costs roughly $0.50 to $1.80 per site. |
 | `--local` | `@modernizer/generator-local` | Writes a complete Next.js project to disk using a deterministic template generator and pre-built block components. No API key required. |
 
-Both on-disk generators share `@modernizer/generator-config`: config files, a theme whose text colors always pass contrast checks, a root layout with Open Graph and Twitter share tags, a favicon made from the header logo (the business initial when there is no logo), and `next/image` for every remote photo.
+Both on-disk generators share `@modernizer/generator-config`: config files, a theme whose text colors always pass contrast checks, a root layout with Open Graph and Twitter share tags, a favicon made from the header logo (the business initial when there is no logo), and `next/image` for every remote photo. Every generated site ends with a "Website design by c0d3ster" line in its footer (`packages/ui/src/layout/SiteCredit.tsx`).
 
 ## Usage
 

@@ -131,6 +131,7 @@ Requirements:
 - Use only facts given here or on the original site; never invent testimonials, reviews, phone numbers, prices or claims
 - Use the brand colors throughout
 ${logoUrl ? '- Show the logo in the header, and use that same logo as the favicon\n' : ''}- Clean, modern design system with consistent spacing and typography
+- End the footer of every page with this small centered line, linking "c0d3ster" to https://c0d3ster.com in a new tab: "Website design by c0d3ster"
 - Fully responsive for mobile and desktop
 - shadcn/ui components where appropriate`
 }
