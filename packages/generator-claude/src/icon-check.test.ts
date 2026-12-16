@@ -14,3 +14,10 @@ describe('repairIcons', () => {
     expect(repairIcons('page.tsx', source)).toEqual({ content: source, replaced: [] })
   })
 })
+
+describe('repairIcons type names', () => {
+  it('does not treat lucide type names imported without type as missing icons', () => {
+    const source = `import { Phone, LucideIcon, LucideProps, IconNode } from 'lucide-react'`
+    expect(repairIcons('page.tsx', source)).toEqual({ content: source, replaced: [] })
+  })
+})

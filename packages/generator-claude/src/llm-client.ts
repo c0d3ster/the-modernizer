@@ -113,6 +113,21 @@ const correctionNote = (problems: readonly string[]): string =>
 export const callClaudeForFiles = async (prompt: PromptParts, label: string, { verbose = false, check }: CallOptions = {}): Promise<GeneratedFile[]> => {
   let files: GeneratedFile[] | undefined
   let problems: string[] = []
+  // The latest attempt that parsed cleanly, used when a later attempt comes back unusable
+  let lastValid: GeneratedFile[] | undefined
+
+  const finalize = (list: readonly GeneratedFile[]): GeneratedFile[] =>
+    list.map((file) => {
+      const { content, replaced } = repairIcons(file.path, file.content)
+      if (replaced.length) process.stdout.write(`  [${label}] replaced icons lucide-react doesn't have: ${replaced.join(', ')}\n`)
+      return { ...file, content }
+    })
+
+  const fallBack = (why: string): GeneratedFile[] | undefined => {
+    if (!lastValid) return undefined
+    process.stderr.write(`  [${label}] ${why}; kept the latest valid attempt\n`)
+    return finalize(lastValid)
+  }
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS && !files; attempt++) {
     if (verbose) {
@@ -167,13 +182,17 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
 
     const toolUse = response.content.find((b) => b.type === 'tool_use' && b.name === 'write_files')
     if (!toolUse || toolUse.type !== 'tool_use') {
-      if (attempt === MAX_ATTEMPTS) throw new Error(`[${label}] Claude did not return a write_files tool call`)
+      if (attempt === MAX_ATTEMPTS) {
+        if ((files = fallBack('Claude did not return a write_files tool call'))) continue
+        throw new Error(`[${label}] Claude did not return a write_files tool call`)
+      }
       continue
     }
 
     const parsed = WriteFilesInputSchema.safeParse(toolUse.input)
     if (!parsed.success) {
       if (attempt === MAX_ATTEMPTS) {
+        if ((files = fallBack('Claude returned malformed files'))) continue
         throw new Error(`[${label}] Claude returned malformed files (stop_reason: ${response.stop_reason}): ${parsed.error.message}`)
       }
       continue
@@ -183,8 +202,12 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
     const errors = syntaxErrors(parsed.data.files)
     if (errors.length) {
       process.stderr.write(`  [${label}] generated code has syntax errors (attempt ${attempt}/${MAX_ATTEMPTS}): ${errors.slice(0, 3).join('; ')}\n`)
-      // Keep the last attempt's files rather than lose the page, but the warning above says why it may not build
       if (attempt < MAX_ATTEMPTS) continue
+      // Prefer an earlier attempt that parsed over an unbuildable last one; with none, keep this one
+      // rather than lose the page (the warning above says why it may not build)
+      if ((files = fallBack('the last attempt has syntax errors'))) continue
+    } else {
+      lastValid = parsed.data.files
     }
 
     problems = errors.length ? [] : (check?.(parsed.data.files) ?? [])
@@ -194,11 +217,7 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
       process.stderr.write(`  [${label}] WARNING: kept the last attempt with the problems above; fix them by hand before showing this site\n`)
     }
 
-    files = parsed.data.files.map((file) => {
-      const { content, replaced } = repairIcons(file.path, file.content)
-      if (replaced.length) process.stdout.write(`  [${label}] replaced icons lucide-react doesn't have: ${replaced.join(', ')}\n`)
-      return { ...file, content }
-    })
+    files = finalize(parsed.data.files)
 
     if (verbose) {
       process.stdout.write(
