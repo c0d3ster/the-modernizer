@@ -33,4 +33,19 @@ describe('buildLovablePrompt', () => {
     expect(brief).toContain('copy the text from the original page')
     expect(brief).toContain('Still in full.')
   })
+
+  it('lists photos the brief does not print, such as img tags in a generic section', () => {
+    const generic: PageSchema = { ...page('gallery', ''), blocks: [{ type: 'generic_section', rawHtml: '<img src="https://plumber.test/a.jpg"><img src="https://plumber.test/b.jpg">' }] }
+    const images = ['a', 'b'].map((n, order) => ({ url: `https://plumber.test/${n}.jpg`, kind: 'photo' as const, pageUrl: generic.url, order }))
+    const brief = buildLovablePrompt({ ...site([generic]), images })
+    expect(brief).toContain('https://plumber.test/a.jpg')
+    expect(brief).toContain('https://plumber.test/b.jpg')
+  })
+
+  it('keeps a menu-heavy site under the prompt limit', () => {
+    const items = Array.from({ length: 400 }, (_, i) => ({ name: `Item ${i} ${'x'.repeat(40)}`, price: '$9' }))
+    const menuPage = (name: string): PageSchema => ({ ...page(name, ''), blocks: [{ type: 'menu', categories: [{ name: 'All', items }] }] })
+    const brief = buildLovablePrompt(site([page('about', 'word '.repeat(5000)), menuPage('menu'), menuPage('lunch')]))
+    expect(brief.length).toBeLessThan(50_000)
+  })
 })
