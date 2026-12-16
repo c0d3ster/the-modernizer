@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { generateIconSvg, generateMetadataExport, monogram, siteOrigin } from './site-shell.js'
+import { generateFavicon, generateIconSvg, generateMetadataExport, monogram, siteOrigin } from './site-shell.js'
 
 const schema = {
   siteName: 'The Correll Firm',
@@ -38,6 +38,23 @@ describe('favicon', () => {
     const svg = generateIconSvg('Brant & Sons', { primary: '#1e3a8a', primaryForeground: '#ffffff' })
     expect(svg).toContain('fill="#1e3a8a"')
     expect(svg).toContain('>B</text>')
+  })
+
+  it('is the header logo when there is one, and the initial when its file is unusable', async () => {
+    const palette = { primary: '#1e3a8a', primaryForeground: '#ffffff' }
+    const site = { siteName: 'Brant & Sons', logoUrl: 'https://brant.test/logo.png' }
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    try {
+      fetchMock.mockResolvedValueOnce(new Response('png', { headers: { 'content-type': 'image/png' } }))
+      expect(await generateFavicon(site, palette)).toContain(`href="data:image/png;base64,${Buffer.from('png').toString('base64')}"`)
+      fetchMock.mockResolvedValueOnce(new Response('gone', { status: 404 }))
+      expect(await generateFavicon(site, palette)).toContain('>B</text>')
+      fetchMock.mockResolvedValueOnce(new Response('<html>', { headers: { 'content-type': 'text/html' } }))
+      expect(await generateFavicon(site, palette)).toContain('>B</text>')
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 
   it('reads the origin through a Wayback URL', () => {
