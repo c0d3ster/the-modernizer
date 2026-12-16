@@ -113,6 +113,22 @@ describe('crawl (integration)', () => {
     expect(titles).toContain('Contact')
   }, 30000)
 
+  it('follows the seed to another host and crawls the site there', async () => {
+    const forwarder = createServer((_req, res) => {
+      res.writeHead(301, { location: `${baseUrl}/` })
+      res.end()
+    })
+    const port = await new Promise<number>((resolve) => {
+      forwarder.listen(0, '127.0.0.1', () => resolve((forwarder.address() as { port: number }).port))
+    })
+    try {
+      const results = await crawl(`http://localhost:${port}`, { respectRobotsTxt: false, delayMs: 0 })
+      expect(results).toHaveLength(4)
+    } finally {
+      forwarder.close()
+    }
+  }, 30000)
+
   it('does not visit the same page twice', async () => {
     const results = await crawl(baseUrl, { respectRobotsTxt: false, delayMs: 0 })
     const urls = results.map((r) => r.url)

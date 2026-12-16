@@ -17,6 +17,8 @@ export type {
   ContentBlock,
 } from './blocks.js'
 
+export { PLATFORM_CHROME_SELECTOR, compactHtml, decodeEntities, htmlToText } from './page-html.js'
+
 export { PageArchetype } from './page.js'
 export type { PageSchema } from './page.js'
 
@@ -24,6 +26,7 @@ export type {
   NavItem,
   BrandColors,
   SiteFooterInfo,
+  SiteContact,
   SiteImage,
   SiteImageKind,
   SiteGeneratorPreferences,
@@ -54,6 +57,7 @@ export {
   brandColorsSchema,
   navItemSchema,
   siteFooterInfoSchema,
+  siteContactSchema,
   siteImageSchema,
   siteGeneratorPreferencesSchema,
   siteSchemaSchema,

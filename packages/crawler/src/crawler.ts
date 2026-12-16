@@ -2,7 +2,7 @@ import { playwrightFetch, playwrightRenderUntil, closeBrowser, resolvePlaywright
 import { staticFetch } from './static-fetcher.js'
 import { extractImages, extractLinks, extractTitle } from './link-extractor.js'
 import { fetchDisallowedPaths, isAllowed } from './robots.js'
-import { normalizeUrl, unwrapWaybackUrl } from './url-utils.js'
+import { movedSiteRoot, normalizeUrl, unwrapWaybackUrl } from './url-utils.js'
 import type { CrawlOptions } from './types.js'
 import { VENDOR_MENU_PAGES } from './vendor-pages.js'
 import type { CrawlResult } from '@modernizer/schema'
@@ -39,9 +39,9 @@ export const crawl = async (
     return null
   }
 
-  const rootUrl = normalizeUrl(seedUrl)
-
-  const disallowedPaths = opts.respectRobotsTxt
+  // Both follow the seed when it redirects to another host (see below)
+  let rootUrl = normalizeUrl(seedUrl)
+  let disallowedPaths = opts.respectRobotsTxt
     ? await fetchDisallowedPaths(rootUrl)
     : []
 
@@ -69,6 +69,14 @@ export const crawl = async (
           // mark the canonical (post-redirect) URL visited too
           const normalizedFinal = normalizeUrl(finalUrl)
           visited.add(normalizedFinal)
+
+          // A domain that forwards to where the site really lives (example.com to www.example.com, or to
+          // example.wordpress.com): that host is the site, or every link on it would look external
+          const movedTo = depth === 0 ? movedSiteRoot(rootUrl, normalizedFinal) : null
+          if (movedTo) {
+            rootUrl = movedTo
+            if (opts.respectRobotsTxt) disallowedPaths = await fetchDisallowedPaths(rootUrl)
+          }
 
           const internalLinks = depth < opts.maxDepth
             ? extractLinks(html, finalUrl, rootUrl)

@@ -16,8 +16,13 @@ export const extractMetadata = (html: string, fallbackUrl: string): PageMetadata
   const visibleH1 = $('h1')
     .filter((_, el) => !/\b(sr-only|visually-hidden|screen-reader-text)\b/i.test($(el).attr('class') ?? ''))
     .first()
+  // Some themes make the site's name the h1 of every page; the page's own title is in og:title then
+  const siteName = $('meta[property="og:site_name"]').attr('content')?.trim()
+  const h1 = visibleH1.text().trim()
+  const ownTitle = siteName && h1 === siteName ? $('meta[property="og:title"]').attr('content')?.trim() : undefined
   const title =
-    visibleH1.text().trim() ||
+    ownTitle ||
+    h1 ||
     $('title').first().text().trim() ||
     fallbackUrl
 

@@ -1,16 +1,11 @@
-import { navItemSchema, brandColorsSchema } from '@modernizer/schema'
-import type { NavItem, BrandColors } from '@modernizer/schema'
+import { navItemSchema, brandColorsSchema, siteContactSchema } from '@modernizer/schema'
+import type { NavItem, BrandColors, SiteContact } from '@modernizer/schema'
 import { z } from 'zod'
 
 import { callLlmWithTool } from './llm-client.js'
 import { extractSitePrompt, extractSiteTool } from './prompts/extract-site.js'
 import type { ColorCandidate } from './color-extractor.js'
 import { withoutNulls } from './llm-output.js'
-
-const socialLinkSchema = z.object({
-  platform: z.string(),
-  url: z.string(),
-})
 
 const siteExtractionResponseSchema = z.object({
   siteName: z.string(),
@@ -21,14 +16,8 @@ const siteExtractionResponseSchema = z.object({
     brandColorsSchema.optional()
   ),
   nav: z.array(navItemSchema),
-  footer: z
-    .object({
-      phone: z.string().optional(),
-      email: z.string().optional(),
-      address: z.string().optional(),
-      socialLinks: z.array(socialLinkSchema).optional(),
-    })
-    .optional(),
+  // Social links are read from the HTML instead (see assembler.ts)
+  footer: siteContactSchema.omit({ socialLinks: true }).optional(),
 })
 
 export interface SiteExtractionResult {
@@ -36,9 +25,7 @@ export interface SiteExtractionResult {
   tagline?: string
   brandColors: BrandColors
   nav: NavItem[]
-  footerPhone?: string
-  footerEmail?: string
-  footerAddress?: string
+  footer?: SiteContact
 }
 
 // The model sometimes answers with a candidate's label ("inline-style (#950e12)") instead of the hex
@@ -55,8 +42,8 @@ export const extractSiteData = async (
   chromeHtml: string,
   rootUrl: string,
   colorCandidates: ColorCandidate[] = [],
-  // The color the rendered page shows most on buttons and the header; beats any CSS-text guess
-  renderedPrimary?: string
+  // Colors a visitor sees on buttons, the header or the logo; they beat any CSS-text guess
+  { primary: renderedPrimary, secondary: renderedSecondary }: { primary?: string; secondary?: string } = {}
 ): Promise<SiteExtractionResult> => {
   const prompt = extractSitePrompt(chromeHtml, rootUrl, colorCandidates)
   const toolResult = await callLlmWithTool<unknown>(prompt, extractSiteTool)
@@ -93,11 +80,10 @@ export const extractSiteData = async (
     brandColors: {
       ...hexColors(validated.brandColors ?? {}),
       primary: hexIn(primary) ?? FALLBACK_BLUE,
+      ...(renderedSecondary && { secondary: renderedSecondary }),
       background: hexIn(validated.brandColors?.background) ?? '#f4f1ec',
     },
     nav: validated.nav,
-    footerPhone: validated.footer?.phone,
-    footerEmail: validated.footer?.email,
-    footerAddress: validated.footer?.address,
+    ...(validated.footer && { footer: validated.footer }),
   }
 }

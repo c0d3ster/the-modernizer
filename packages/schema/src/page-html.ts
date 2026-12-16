@@ -1,0 +1,54 @@
+// Dependency-free helpers for page HTML, shared by the crawler, the extractor and the generators.
+
+/** Bars a hosting platform or consent plugin draws over the site: never the business's content or brand. */
+export const PLATFORM_CHROME_SELECTOR = [
+  // WordPress.com: site actions, "create your own website" and cookie bars
+  '#actionbar',
+  '#marketingbar',
+  '#eu-cookie-law',
+  '.widget_eu_cookie_law_widget',
+  '#wpadminbar',
+  // Jetpack's image carousel overlay ("Loading Comments...")
+  '#jp-carousel-loading-overlay',
+  '.jp-carousel-overlay',
+  '.cookie-banner',
+  '.cookie-notice',
+  '#cookie-notice',
+  '#cookie-law-info-bar',
+  '#onetrust-consent-sdk',
+  '#CybotCookiebotDialog',
+].join(', ')
+
+const DROPPED_ELEMENTS = /<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi
+const TAG = /<(\/?)([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi
+const KEPT_ATTRIBUTE = /\b(href|src|alt|title)\s*=\s*("[^"]*"|'[^']*')/gi
+
+/**
+ * HTML cut down to what a model needs: text, structure, links and images. Platform markup is mostly
+ * attributes, wrappers and scripts, so a plain length cap on it can cut off every word on the page.
+ */
+export const compactHtml = (html: string): string =>
+  html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(DROPPED_ELEMENTS, '')
+    .replace(TAG, (_tag, close: string, name: string, attributes: string) => {
+      const tag = name.toLowerCase()
+      if (tag === 'div' || tag === 'span') return ' '
+      if (close) return `</${tag}>`
+      const kept = [...attributes.matchAll(KEPT_ATTRIBUTE)].filter(([, , value]) => value && value.length > 2 && !/^["']data:/i.test(value)).map(([attribute]) => attribute)
+      return `<${[tag, ...kept].join(' ')}>`
+    })
+    .replace(/\s+/g, ' ')
+    .trim()
+
+const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', mdash: '—', ndash: '–', hellip: '…' }
+
+export const decodeEntities = (text: string): string =>
+  text.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (entity, hex: string | undefined, decimal: string | undefined, name: string | undefined) => {
+    if (name) return ENTITIES[name.toLowerCase()] ?? entity
+    const code = hex ? Number.parseInt(hex, 16) : Number(decimal)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity
+  })
+
+/** The visible text of an HTML fragment, on one line. */
+export const htmlToText = (html: string): string => decodeEntities(compactHtml(html).replace(TAG, ' ')).replace(/\s+/g, ' ').trim()

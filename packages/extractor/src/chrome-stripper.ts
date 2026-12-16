@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio'
 import { createHash } from 'node:crypto'
+import { PLATFORM_CHROME_SELECTOR } from '@modernizer/schema'
 
 const CHROME_THRESHOLD = 0.6
 
@@ -42,8 +43,17 @@ export interface StrippedPages {
   chromeHtml: string
 }
 
-export const stripChrome = (pages: Array<{ url: string; rawHtml: string }>): StrippedPages => {
-  if (pages.length === 0) return { contentHtml: {}, chromeHtml: '' }
+// Dropped before anything else: these belong to the hosting platform, so they are neither the
+// site's chrome (the contact details come from there) nor its content
+const withoutPlatformChrome = (html: string): string => {
+  const $ = cheerio.load(html)
+  $(PLATFORM_CHROME_SELECTOR).remove()
+  return $.html()
+}
+
+export const stripChrome = (sourcePages: Array<{ url: string; rawHtml: string }>): StrippedPages => {
+  if (sourcePages.length === 0) return { contentHtml: {}, chromeHtml: '' }
+  const pages = sourcePages.map(({ url, rawHtml }) => ({ url, rawHtml: withoutPlatformChrome(rawHtml) }))
 
   // Step 1: count how often each top-level element hash appears across pages
   const hashCounts = new Map<string, number>()
