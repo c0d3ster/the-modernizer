@@ -49,6 +49,7 @@ pnpm modernize <url> [options]
 --max-depth <n>       Max crawl depth (default: 3)
 --primary-color <hex> Override auto-detected brand color
 --secondary-color <hex> Override auto-detected second brand color
+--logo <file>         Use this logo in the header and as the favicon instead of the old site's (an image file, or a web address; Lovable needs a web address)
 --color-source <auto|site|logo> Lead with the old site's colors, its logo's, or let Claude judge when it has both (default auto; also works with --from-schema)
 --vertical <type>     Design profile (dental, legal, home-services, ...) or a business type like "plumber"
 --verbose             Detailed logging

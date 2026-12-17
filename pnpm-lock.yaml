@@ -35,6 +35,9 @@ importers:
       '@modernizer/generator-claude':
         specifier: workspace:*
         version: link:../../packages/generator-claude
+      '@modernizer/generator-config':
+        specifier: workspace:*
+        version: link:../../packages/generator-config
       '@modernizer/generator-local':
         specifier: workspace:*
         version: link:../../packages/generator-local

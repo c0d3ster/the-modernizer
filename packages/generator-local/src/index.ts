@@ -20,6 +20,7 @@ import {
   generateEslint,
   collectImageHostnames,
   generateFavicon,
+  installLogo,
   resolvePalette,
 } from '@modernizer/generator-config'
 
@@ -39,7 +40,7 @@ const copySampleAssetsToPublic = async (outputDir: string): Promise<void> => {
   await Promise.all(files.map((name) => copyFile(join(sampleDir, name), join(publicDir, name))))
 }
 
-export const generateSite = async (schema: SiteSchema, outputDir: string): Promise<void> => {
+export const generateSite = async (schema: SiteSchema, outputDir: string, logoFile?: string): Promise<void> => {
   // 0. Apply intelligent block placement rules (contact info → footer, etc.)
   const { schema: placedSchema } = placeBlocks(schema)
   // The business's vertical decides fonts, neutrals, hero style and the main action
@@ -53,6 +54,7 @@ export const generateSite = async (schema: SiteSchema, outputDir: string): Promi
   // 1. Copy component library (shadcn primitives, blocks, layout, lib, styles, schema types)
   await copyComponents(outputDir)
   await copySampleAssetsToPublic(outputDir)
+  if (logoFile) await installLogo(outputDir, logoFile)
 
   // 2. Config files at project root
   const base = schema.rootUrl
@@ -80,7 +82,7 @@ export const generateSite = async (schema: SiteSchema, outputDir: string): Promi
 
   // 3. App directory: layout, global styles and the favicon (Next.js links src/app/icon.svg itself)
   await mkdir(join(outputDir, 'src/app'), { recursive: true })
-  const favicon = await generateFavicon(schema, resolvePalette(schema.brandColors, style.profile.theme))
+  const favicon = await generateFavicon(schema, resolvePalette(schema.brandColors, style.profile.theme), logoFile)
   await Promise.all([
     writeFile(join(outputDir, 'src/app/globals.css'), generateGlobalsCss(schema.brandColors, style.profile.theme)),
     writeFile(join(outputDir, 'src/app/layout.tsx'), generateLayout(schema, style)),

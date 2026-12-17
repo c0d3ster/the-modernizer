@@ -1,5 +1,5 @@
 import { decodeEntities, htmlToText, imageKey } from '@modernizer/schema'
-import type { SiteSchema } from '@modernizer/schema'
+import type { PageSchema, SiteSchema } from '@modernizer/schema'
 import ts from 'typescript'
 
 const stringsOf = (value: unknown): string[] => {
@@ -72,7 +72,7 @@ const contactNumbers = (schema: SiteSchema): string[] => [
 
 /** Everything the original site says, in a form generated text can be checked against. */
 export const siteFacts = (schema: SiteSchema): SiteFacts => {
-  const raw = stringsOf([schema.siteName, schema.tagline, schema.footer, schema.pages.map(({ title, metaDescription, blocks }) => ({ title, metaDescription, blocks }))])
+  const raw = stringsOf([schema.siteName, schema.tagline, schema.footer, schema.footer?.license && 'licensed', (schema.images ?? []).map((i) => i.description), schema.pages.map(({ title, metaDescription, blocks }) => ({ title, metaDescription, blocks }))])
   const strings = raw.map((s) => (s.includes('<') ? htmlToText(s) : s))
   return {
     text: ` ${strings.map(normalize).join(' ')} `,
@@ -210,7 +210,7 @@ const croppedGraphics = (path: string, content: string, graphics: readonly strin
   const cropped = new Set<string>()
   const visit = (node: ts.Node): void => {
     if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
-      if (/\bobject-cover\b/.test(node.getText(source))) {
+      if (/\bobject-cover\b|\brounded-full\b/.test(node.getText(source))) {
         const shown = new Set(literalsIn(node).flatMap((text) => text.split(/[\s,]+/)).map(imageKey))
         graphics.filter((url) => shown.has(url)).forEach((url) => cropped.add(url))
       }
@@ -219,6 +219,48 @@ const croppedGraphics = (path: string, content: string, graphics: readonly strin
   }
   visit(source)
   return [...cropped]
+}
+
+// Claims with legal or safety weight, and the words on the original site that back each one up
+const CLAIMS: readonly { said: RegExp; backedBy: RegExp; label: string }[] = [
+  { said: /\binsured\b/, backedBy: /\binsur(?:ed|ance)\b/, label: 'insured' },
+  { said: /\bbonded\b/, backedBy: /\bbond(?:ed|ing)?\b/, label: 'bonded' },
+  { said: /\blicensed\b/, backedBy: /\blicen[sc]/, label: 'licensed' },
+  { said: /\bcertified\b/, backedBy: /\bcertif/, label: 'certified' },
+  { said: /\baward winning\b/, backedBy: /\b(?:award|voted|best of|winner)/, label: 'award-winning' },
+  { said: /\bguaranteed?\b/, backedBy: /\bguarant/, label: 'a guarantee' },
+  { said: /\bwarrant(?:y|ies)\b/, backedBy: /\bwarrant/, label: 'a warranty' },
+  { said: /\b24 7\b|\b24 hours?\b/, backedBy: /\b24 7\b|\b24 ?hours?\b|\b24hr/, label: '24-hour service' },
+  { said: /\bemergency (?:service|plumb|repair|call|response)/, backedBy: /\bemergenc/, label: 'emergency service' },
+]
+
+const visibleText = (path: string, content: string): string => {
+  const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+  const found: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxText(node) || ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) found.push(node.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return normalize(found.join(' '))
+}
+
+const inventedClaims = (path: string, content: string, facts: SiteFacts): string[] => {
+  const text = visibleText(path, content)
+  return CLAIMS.filter(({ said, backedBy }) => said.test(text) && !backedBy.test(facts.text)).map(({ label }) => label)
+}
+
+const fileName = (url: string): string => (url.split(/[?#]/)[0] ?? url).split('/').pop() ?? url
+
+/** Photos of the page's galleries that the generated page left out. */
+export const galleryErrors = (files: readonly { path: string; content: string }[], page: PageSchema): string[] => {
+  const photos = page.blocks.flatMap((b) => (b.type === 'image_gallery' ? b.images.map((i) => i.url) : []))
+  return files
+    .filter(({ path }) => path.endsWith('page.tsx'))
+    .flatMap(({ path, content }) => {
+      const missing = photos.filter((url) => !content.includes(fileName(url)))
+      return missing.length ? [`${path}: the gallery leaves out ${missing.length} of ${photos.length} photos. Add: ${missing.join(', ')}`] : []
+    })
 }
 
 /** Inner pages that don't open with the shared title band, so one page's header never looks different from the rest. */
@@ -233,8 +275,8 @@ export const headerErrors = (files: readonly { path: string; content: string }[]
 
 /**
  * Invented facts that would embarrass a client: customer quotes the site never had, phone numbers
- * that aren't the business's, and call buttons with no number; plus graphics cropped by their frame. One line each, worded so it can be
- * handed straight back to the model.
+ * that aren't the business's, claims like "insured" it never made, and call buttons with no number;
+ * plus graphics cropped by their frame. One line each, worded so it can be handed straight back to the model.
  */
 export const contentErrors = (files: readonly { path: string; content: string }[], facts: SiteFacts): string[] =>
   files
@@ -244,7 +286,8 @@ export const contentErrors = (files: readonly { path: string; content: string }[
         if (empty) return [`${path}: a "tel:" link has no number. Use the site's real phone number, or leave the call button out`]
         return hasPhone(facts, number) ? [] : [`${path}: the phone number ${number.trim()} is not on the original site`]
       }),
-      ...croppedGraphics(path, content, facts.graphics).map((url) => `${path}: ${url} is a graphic and object-cover crops it. Show all of it with object-contain and its own proportions`),
+      ...inventedClaims(path, content, facts).map((claim) => `${path}: the original site never says the business is or offers "${claim}". Remove that claim`),
+      ...croppedGraphics(path, content, facts.graphics).map((url) => `${path}: ${url} is a graphic and object-cover or rounded-full crops it. Show all of it with object-contain and its own proportions`),
       ...quotesIn(path, content)
         .filter((quote) => !isFromSite(quote, facts))
         .map((quote) => `${path}: this quote is not on the original site, word for word: "${quote.slice(0, 120)}". Copy real quotes exactly, or leave the section out`),

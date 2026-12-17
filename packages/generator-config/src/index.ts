@@ -11,5 +11,5 @@ export {
 } from './config-generator.js'
 export type { Palette } from './config-generator.js'
 export { blend, contrastRatio, ensureContrast, readableOn, TEXT_CONTRAST } from './contrast.js'
-export { fontSetup, generateFavicon, generateIconSvg, generateMetadataExport, monogram, siteOrigin } from './site-shell.js'
+export { fontSetup, generateFavicon, generateIconSvg, installLogo, localLogoUrl, generateMetadataExport, monogram, siteOrigin } from './site-shell.js'
 export type { FontSetup } from './site-shell.js'
