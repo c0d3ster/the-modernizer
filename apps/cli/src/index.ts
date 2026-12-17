@@ -2,12 +2,13 @@
 import { config } from 'dotenv'
 import { resolve as resolvePath } from 'node:path'
 config({ path: resolvePath(process.cwd(), '.env') })
-import { writeFile, mkdir, readFile } from 'node:fs/promises'
+import { access, writeFile, mkdir, readFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { Command, Option } from 'commander'
 import { crawl, sampleRenderedBrand } from '@modernizer/crawler'
 import { COLOR_SOURCES, extract, getUsageStats, imageInventory, withColorSource } from '@modernizer/extractor'
 import type { ColorSourceChoice } from '@modernizer/extractor'
+import { localLogoUrl } from '@modernizer/generator-config'
 import { generateSite } from '@modernizer/generator-local'
 import { VERTICAL_IDS, siteSchemaSchema, verticalIdSchema } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
@@ -20,6 +21,7 @@ const slugify = (name: string): string =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
 interface GenerateOptions {
+  logo?: string
   output?: string
   local: boolean
   claude: boolean
@@ -29,19 +31,51 @@ interface GenerateOptions {
 
 const show = (dir: string): string => dir.replace(/\\/g, '/')
 
+const isWebUrl = (value: string): boolean => /^https?:\/\//i.test(value)
+
+interface ReplacementLogo {
+  // The schema for generators that write files, and the file they copy in
+  schema: SiteSchema
+  logoFile?: string
+  // Lovable builds online, so it can only use a logo with a web address
+  forLovable: SiteSchema
+}
+
+const withLogo = (schema: SiteSchema, logo: string | undefined): ReplacementLogo => {
+  if (!logo) return { schema, forLovable: schema }
+  if (isWebUrl(logo)) return { schema: { ...schema, logoUrl: logo }, forLovable: { ...schema, logoUrl: logo } }
+  const logoFile = resolve(logo)
+  return { schema: { ...schema, logoUrl: localLogoUrl(logoFile) }, logoFile, forLovable: schema }
+}
+
+/** Fails before any paid work when the --logo file is missing or not an image. */
+const checkLogo = async (logo: string | undefined): Promise<void> => {
+  if (!logo || isWebUrl(logo)) return
+  localLogoUrl(logo)
+  await access(resolve(logo)).catch(() => {
+    throw new Error(`--logo file not found: ${resolve(logo)}`)
+  })
+}
+
+const runLovable = async (schema: SiteSchema, opts: GenerateOptions): Promise<void> => {
+  if (opts.logo && !isWebUrl(opts.logo)) process.stdout.write('  Lovable can\'t read a logo file from this computer, so it gets the original logo. Upload the new one in Lovable, or pass --logo a web address\n')
+  await generateLovable(schema, opts.verbose)
+}
+
 /** Stage 3: one generator, or all three from the same schema with --compare. */
-const runGenerators = async (schema: SiteSchema, opts: GenerateOptions, log: (msg: string) => void): Promise<void> => {
+const runGenerators = async (original: SiteSchema, opts: GenerateOptions, log: (msg: string) => void): Promise<void> => {
+  const { schema, logoFile, forLovable } = withLogo(original, opts.logo)
   const outDir = resolve(opts.output ?? join('.generated', slugify(schema.siteName)))
   if (opts.compare) {
     await mkdir(outDir, { recursive: true })
-    await writeFile(join(outDir, 'schema.json'), JSON.stringify(schema, null, 2))
+    await writeFile(join(outDir, 'schema.json'), JSON.stringify(original, null, 2))
     log(`Schema written to ${show(join(outDir, 'schema.json'))}`)
     log(`[1/3] Local template generator...`)
-    await generateSite(schema, join(outDir, 'local'))
+    await generateSite(schema, join(outDir, 'local'), logoFile)
     log(`[2/3] Claude API generator: ${schema.siteName} (${schema.pages.length} pages)`)
-    await generateWithClaude(schema, join(outDir, 'claude'), opts.verbose)
+    await generateWithClaude(schema, join(outDir, 'claude'), opts.verbose, logoFile)
     log(`[3/3] Lovable...`)
-    await generateLovable(schema, opts.verbose)
+    await runLovable(forLovable, opts)
     log(`\nDone! Local: ${show(join(outDir, 'local'))}  Claude: ${show(join(outDir, 'claude'))}  Lovable: see above`)
     log(`  cd ${show(join(outDir, 'local'))} && npm install && npm run dev`)
     return
@@ -50,16 +84,16 @@ const runGenerators = async (schema: SiteSchema, opts: GenerateOptions, log: (ms
     await mkdir(outDir, { recursive: true })
     if (opts.local) {
       log(`Generating: ${schema.siteName} (${schema.pages.length} pages)`)
-      await generateSite(schema, outDir)
+      await generateSite(schema, outDir, logoFile)
     } else {
       log(`Generating via Claude API: ${schema.siteName} (${schema.pages.length} pages)`)
-      await generateWithClaude(schema, outDir, opts.verbose)
+      await generateWithClaude(schema, outDir, opts.verbose, logoFile)
     }
     log(`\nDone! Output: ${show(opts.output ?? outDir)}`)
     log(`  cd ${show(opts.output ?? outDir)} && npm install && npm run dev`)
     return
   }
-  await generateLovable(schema, opts.verbose)
+  await runLovable(forLovable, opts)
 }
 
 const program = new Command()
@@ -77,6 +111,7 @@ program
   .option('--primary-color <hex>', 'override auto-detected brand color (e.g. #2563eb)')
   .option('--secondary-color <hex>', 'override auto-detected second brand color')
   .addOption(new Option('--color-source <source>', 'brand colors to lead with: the old site\'s, its logo\'s, or a judgement call between them').choices(COLOR_SOURCES).default('auto'))
+  .option('--logo <file>', 'use this logo in the header and as the favicon instead of the old site\'s (an image file, or a web address)')
   .option('--vertical <type>', `business type for the design profile: ${VERTICAL_IDS.join(', ')}, or a discovery business type like "plumber" (detected when omitted)`)
   .option('--ordering-vendor <name>', 'online ordering vendor from discovery (e.g. Menufy); its rendered menu page becomes a menu block')
   .option('--order-url <url>', 'where the menu\'s order button goes (one that keeps working after DNS moves)')
@@ -124,6 +159,7 @@ program.action(async (url: string | undefined, opts: {
   primaryColor?: string
   secondaryColor?: string
   colorSource: ColorSourceChoice
+  logo?: string
   vertical?: string
   orderingVendor?: string
   orderUrl?: string
@@ -141,6 +177,8 @@ program.action(async (url: string | undefined, opts: {
   const debug = (msg: string): void => { if (verbose) process.stdout.write('  ' + msg + '\n') }
 
   try {
+    await checkLogo(opts.logo)
+
     // ── Stage 0: load from saved schema (skip crawl + extract) ────────────
     if (opts.fromSchema) {
       const schemaPath = resolve(opts.fromSchema)

@@ -2,7 +2,7 @@ import { PageArchetype } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 import { describe, expect, it } from 'vitest'
 
-import { contentErrors, headerErrors, siteFacts } from './content-check.js'
+import { contentErrors, galleryErrors, headerErrors, siteFacts } from './content-check.js'
 
 const schema: SiteSchema = {
   rootUrl: 'https://plumber.test/',
@@ -21,6 +21,22 @@ const schema: SiteSchema = {
   ],
 }
 const check = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(schema))
+
+describe('galleryErrors', () => {
+  it('names the gallery photos a page left out', () => {
+    const page = { ...schema.pages[0]!, blocks: [{ type: 'image_gallery' as const, images: [{ url: 'https://plumber.test/a.jpg?w=9' }, { url: 'https://plumber.test/b.jpg' }] }] }
+    expect(galleryErrors([{ path: 'src/app/gallery/page.tsx', content: '<Image src="https://plumber.test/a.jpg" />' }], page)).toEqual([expect.stringContaining('1 of 2 photos. Add: https://plumber.test/b.jpg')])
+    expect(galleryErrors([{ path: 'src/app/gallery/page.tsx', content: 'a.jpg b.jpg' }], page)).toEqual([])
+  })
+})
+
+describe('invented claims', () => {
+  it('reports a legal or safety claim the site never made, and accepts one it did', () => {
+    expect(check('const a = <p>Licensed &amp; insured</p>')).toHaveLength(2)
+    expect(contentErrors([{ path: 'page.tsx', content: 'const a = <p>Licensed plumbers</p>' }], siteFacts({ ...schema, footer: { license: '2705' } }))).toEqual([])
+    expect(check('const a = <p>Call us for repairs</p>')).toEqual([])
+  })
+})
 
 describe('headerErrors', () => {
   it('reports an inner page that writes its own title band', () => {

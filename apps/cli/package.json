@@ -25,6 +25,7 @@
     "@modernizer/design-guide": "workspace:*",
     "@modernizer/crawler": "workspace:*",
     "@modernizer/extractor": "workspace:*",
+    "@modernizer/generator-config": "workspace:*",
     "@modernizer/generator-local": "workspace:*",
     "@modernizer/generator-claude": "workspace:*",
     "@modernizer/generator-lovable": "workspace:*",

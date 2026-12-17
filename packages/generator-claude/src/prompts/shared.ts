@@ -40,7 +40,7 @@ const PROMPT_PHOTOS = 12
 // Many small businesses' best brand asset is an illustrated emblem that the old site showed big
 // over its hero photo; shrinking it to a 44px header mark throws that away.
 export const LOGO_HERO_RULE =
-  'If the logo is an emblem or illustrated mark (not just a line of text), also feature it large in the home hero: on desktop in its own column beside the headline and actions (about max-w-md), stacked above them on phones. Then lighten the hero photo with a light wash (e.g. a `from-background/95 via-background/85 to-background/60` gradient) and use dark text, so a dark or brand-colored logo stays legible. On a brand-colored or dark surface such as the footer, set the logo on a solid light badge (e.g. a `bg-background` circle with a soft ring and shadow) so its colors never blend into the background. A logo that already sits on its own solid disc or badge needs no second one around it.'
+  'If the logo is an emblem or illustrated mark (not just a line of text), also feature it large in the home hero: on desktop in its own column beside the headline and actions (about max-w-md), stacked above them on phones. Then lighten the hero photo with a light wash (e.g. a `from-background/95 via-background/85 to-background/60` gradient) and use dark text, so a dark or brand-colored logo stays legible. On a brand-colored or dark surface such as the footer, set the logo on a solid light badge (e.g. a `bg-background` circle of equal width and height, `shrink-0`, with a soft ring and shadow) so its colors never blend into the background. A logo that already sits on its own solid disc or badge needs no second one around it.'
 
 // Below this a logo looks soft when featured large; small businesses often only have a social avatar
 const LARGE_LOGO_MIN_WIDTH = 400
@@ -67,7 +67,7 @@ export const formatPhoto = ({ url, description, alt, isGraphic }: SiteImage): st
   `- ${url}${(description ?? alt) ? ` (shows: ${description ?? alt})` : ''}${isGraphic ? ' [GRAPHIC: never crop]' : ''}`
 
 export const GRAPHIC_RULE =
-  'An image marked [GRAPHIC: never crop] is a banner, sign, scan or illustration. Show all of it: give `next/image` a `width` and `height` with `h-auto w-full object-contain`, or an `object-contain` box. Never use `object-cover`, a fixed photo frame or a background for it, and never present it as a photo of the team or the work. The same file with another `?w=` is the same graphic. Write alt text from what an image "shows"; without that, keep it generic and never guess what is in it.'
+  'An image marked [GRAPHIC: never crop] is a banner, sign, scan or illustration. Show all of it: give `next/image` a `width` and `height` with `h-auto w-full object-contain`, or an `object-contain` box. Never use `object-cover`, a fixed photo frame or a background for it, `rounded-full` or `overflow-hidden` with a rounded frame that cuts its corners, and never present it as a photo of the team or the work. In a gallery, put graphics in their own section, apart from the photo grid, with `items-start` so a tall scan does not stretch its neighbors into blank cards. The same file with another `?w=` is the same graphic. Write alt text from what an image "shows"; without that, keep it generic and never guess what is in it.'
 
 /** The logo and the site's own photos, so the new site shows the real business instead of stock or nothing. */
 export const formatImages = (schema: SiteSchema): string => {
@@ -144,7 +144,7 @@ ${formatImages(schema)}
 - Mobile-first responsive design
 
 ## Facts
-Use only facts that appear in this prompt or the page content. Never invent customer quotes or testimonials, phone numbers, addresses, emails, hours, prices, ratings, review counts, years in business, awards or service areas, and never use placeholder numbers like 555. If a fact you would like to show is missing, leave that element out: no empty \`tel:\` or \`mailto:\` links, no hidden or "placeholder" buttons.
+Use only facts that appear in this prompt or the page content. Never invent customer quotes or testimonials, phone numbers, addresses, emails, hours, prices, ratings, review counts, years in business, awards or service areas. Never call the business insured, bonded, licensed, certified, guaranteed or available 24/7 unless the content says so: "licensed" alone does not make it "licensed and insured"; and never use placeholder numbers like 555. If a fact you would like to show is missing, leave that element out: no empty \`tel:\` or \`mailto:\` links, no hidden or "placeholder" buttons.
 
 ${direction}
 

@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
+import { repairEscapes } from './escape-repair.js'
 import { repairIcons } from './icon-check.js'
 import { syntaxErrors } from './syntax-check.js'
 
@@ -118,7 +119,7 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
 
   const finalize = (list: readonly GeneratedFile[]): GeneratedFile[] =>
     list.map((file) => {
-      const { content, replaced } = repairIcons(file.path, file.content)
+      const { content, replaced } = repairIcons(file.path, repairEscapes(file.path, file.content))
       if (replaced.length) process.stdout.write(`  [${label}] replaced icons lucide-react doesn't have: ${replaced.join(', ')}\n`)
       return { ...file, content }
     })

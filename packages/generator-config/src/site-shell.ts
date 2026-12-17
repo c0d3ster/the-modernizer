@@ -1,3 +1,5 @@
+import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
 import type { VerticalProfile } from '@modernizer/design-guide'
 import type { SiteSchema } from '@modernizer/schema'
 import type { Palette } from './config-generator.js'
@@ -45,13 +47,25 @@ export const siteOrigin = (rootUrl: string): string => {
   }
 }
 
+// About what a search result shows before cutting off
+const MAX_DESCRIPTION = 160
+
+/** The home page's first sentences, up to what a search result shows: the site's own words about itself. */
+const openingText = (pages: SiteSchema['pages'] = []): string | undefined => {
+  const body = pages[0]?.blocks.flatMap((b) => (b.type === 'text_section' ? [b.body.replace(/\s+/g, ' ').trim()] : [])).find(Boolean)
+  if (!body || body.length <= MAX_DESCRIPTION) return body
+  const clipped = body.slice(0, MAX_DESCRIPTION + 1)
+  const sentence = /^.{40,}[.!?](?=\s)/.exec(clipped)?.[0]
+  return sentence ?? `${clipped.slice(0, clipped.lastIndexOf(' ', MAX_DESCRIPTION - 1)).replace(/[\s,;:-]+$/, '')}…`
+}
+
 /**
  * The root layout's `metadata` export: title, description and the Open Graph / Twitter tags that
  * make shared links show a title, summary and photo instead of a bare URL.
  */
-export const generateMetadataExport = (schema: Pick<SiteSchema, 'siteName' | 'tagline' | 'rootUrl' | 'heroImageUrl' | 'logoUrl'>): string => {
+export const generateMetadataExport = (schema: Pick<SiteSchema, 'siteName' | 'tagline' | 'rootUrl' | 'heroImageUrl' | 'logoUrl'> & Partial<Pick<SiteSchema, 'pages'>>): string => {
   const { siteName, tagline, rootUrl } = schema
-  const description = tagline?.trim() || siteName
+  const description = tagline?.trim() || openingText(schema.pages) || siteName
   const image = absoluteUrl(schema.heroImageUrl) ?? absoluteUrl(schema.logoUrl)
   const images = image ? `\n    images: [{ url: ${JSON.stringify(image)}, alt: ${JSON.stringify(siteName)} }],` : ''
   return `export const metadata: Metadata = {
@@ -104,14 +118,47 @@ const fetchLogoDataUrl = async (logoUrl: string): Promise<string> => {
   return `data:${type};base64,${bytes.toString('base64')}`
 }
 
+const LOGO_TYPES: Readonly<Record<string, string>> = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+}
+
+/** Where a replacement logo file is served from on the new site. Throws for a file that isn't a web image. */
+export const localLogoUrl = (logoFile: string): string => {
+  const extension = extname(logoFile).toLowerCase()
+  if (!LOGO_TYPES[extension]) throw new Error(`${logoFile} is not a logo image (use ${Object.keys(LOGO_TYPES).join(', ')})`)
+  return `/logo${extension}`
+}
+
+/** Puts a replacement logo file in the new site's public folder. */
+export const installLogo = async (outDir: string, logoFile: string): Promise<void> => {
+  const publicDir = join(outDir, 'public')
+  await mkdir(publicDir, { recursive: true })
+  await copyFile(logoFile, join(publicDir, localLogoUrl(logoFile)))
+}
+
+const readLogoDataUrl = async (logoFile: string): Promise<string> => {
+  const bytes = await readFile(logoFile)
+  if (bytes.length > MAX_ICON_LOGO_BYTES) throw new Error(`${Math.round(bytes.length / 1000)} KB is too large`)
+  return `data:${LOGO_TYPES[extname(logoFile).toLowerCase()] ?? 'image/png'};base64,${bytes.toString('base64')}`
+}
+
 /**
- * The favicon for src/app/icon.svg: always the logo the header shows. Only a site with no logo, or
- * one whose file can't be used, gets the monogram.
+ * The favicon for src/app/icon.svg: always the logo the header shows, from `logoFile` when the site
+ * was given a replacement. Only a site with no logo, or one whose file can't be used, gets the monogram.
  */
-export const generateFavicon = async ({ siteName, logoUrl }: Pick<SiteSchema, 'siteName' | 'logoUrl'>, palette: Pick<Palette, 'primary' | 'primaryForeground'>): Promise<string> => {
+export const generateFavicon = async (
+  { siteName, logoUrl }: Pick<SiteSchema, 'siteName' | 'logoUrl'>,
+  palette: Pick<Palette, 'primary' | 'primaryForeground'>,
+  logoFile?: string
+): Promise<string> => {
   if (!logoUrl) return generateIconSvg(siteName, palette)
   try {
-    return wrapAsIcon(await fetchLogoDataUrl(logoUrl))
+    return wrapAsIcon(await (logoFile ? readLogoDataUrl(logoFile) : fetchLogoDataUrl(logoUrl)))
   } catch (err) {
     process.stderr.write(`  Couldn't use the logo as the favicon (${err instanceof Error ? err.message : String(err)}); using the business initial\n`)
     return generateIconSvg(siteName, palette)

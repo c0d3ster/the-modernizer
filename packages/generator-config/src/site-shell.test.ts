@@ -1,6 +1,10 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { PageArchetype } from '@modernizer/schema'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
-import { generateFavicon, generateIconSvg, generateMetadataExport, monogram, siteOrigin } from './site-shell.js'
+import { generateFavicon, generateIconSvg, generateMetadataExport, installLogo, localLogoUrl, monogram, siteOrigin } from './site-shell.js'
 
 const schema = {
   siteName: 'The Correll Firm',
@@ -24,6 +28,17 @@ describe('generateMetadataExport', () => {
     const bare = generateMetadataExport({ ...schema, heroImageUrl: '/local.jpg' })
     expect(bare).not.toContain('images:')
     expect(bare).toContain("card: 'summary'")
+  })
+})
+
+describe('description without a slogan', () => {
+  const describedBy = (body: string): string =>
+    generateMetadataExport({ siteName: 'Brant', rootUrl: 'https://brant.test/', pages: [{ url: 'https://brant.test/', title: 'Brant', archetype: PageArchetype.Home, blocks: [{ type: 'text_section', body }] }] })
+
+  it('uses the home page\'s opening sentence, cut at a word when it is long', () => {
+    expect(describedBy(`Brant has fixed pipes in Winchester since 2003. ${'More text. '.repeat(30)}`)).toContain('description: "Brant has fixed pipes in Winchester since 2003.')
+    expect(describedBy('plumbing '.repeat(40))).toMatch(/description: "(plumbing ){5,}plumbing…"/)
+    expect(generateMetadataExport({ siteName: 'Brant', rootUrl: 'https://brant.test/' })).toContain('description: "Brant"')
   })
 })
 
@@ -54,6 +69,21 @@ describe('favicon', () => {
       expect(await generateFavicon(site, palette)).toContain('>B</text>')
     } finally {
       vi.restoreAllMocks()
+    }
+  })
+
+  it('uses a replacement logo file for the site and the favicon, and refuses other files', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'logo-'))
+    try {
+      const file = join(dir, 'New Logo.PNG')
+      await writeFile(file, 'png')
+      expect(localLogoUrl(file)).toBe('/logo.png')
+      await installLogo(dir, file)
+      expect(await readFile(join(dir, 'public/logo.png'), 'utf8')).toBe('png')
+      expect(await generateFavicon({ siteName: 'Brant', logoUrl: '/logo.png' }, { primary: '#000000', primaryForeground: '#ffffff' }, file)).toContain('data:image/png;base64,')
+      expect(() => localLogoUrl('logo.pdf')).toThrow('not a logo image')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 
