@@ -57,11 +57,16 @@ export const hexIn = (value: string | undefined): string | undefined => (value ?
 
 // The tagline becomes the new site's headline and its search description, where "Contact us below for
 // your free estimate" says nothing about the business and points at a form that may not be there
-const CALL_TO_ACTION = /\b(?:contact|call|text|email|message|reach out to) (?:us|now|today)\b|\bclick (?:here|below)\b|\bfree (?:estimate|quote|consultation)s?\b|\b(?:book|schedule|order|apply|sign up|get started|get a quote)\b.*\b(?:now|today|online|below)\b/i
+// Matched at the start of a sentence, so "Made to order, baked fresh today" survives
+const CALL_TO_ACTION = /^(?:(?:please|feel free to|don't hesitate to) )?(?:(?:contact|call|text|email|message|reach out to) (?:us|now|today)\b|click\b|(?:get )?(?:a )?free (?:estimate|quote|consultation)s?\b|(?:book|schedule|order|apply|sign up|get started|get a quote|request)\b.*\b(?:now|today|online|below)\b)/i
 
+/** The tagline minus its call-to-action sentences ("Family owned since 1985. Free estimates!" keeps the first), or nothing when only those are left. */
 export const sloganOf = (tagline: string | undefined): string | undefined => {
-  const text = tagline?.trim()
-  return text && !CALL_TO_ACTION.test(text) ? text : undefined
+  const kept = (tagline ?? '')
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence && !CALL_TO_ACTION.test(sentence))
+  return kept.length ? kept.join(' ') : undefined
 }
 
 const hexColors = (colors: Partial<Record<keyof BrandColors, string>>): Partial<BrandColors> =>
