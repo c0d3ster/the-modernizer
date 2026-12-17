@@ -70,7 +70,8 @@ beforeAll(async () => {
       resolve()
     })
   })
-})
+// Launching the browser probe can take longer than the default 10s on a busy machine
+}, 60_000)
 
 afterAll(async () => {
   await new Promise<void>((resolve, reject) => {

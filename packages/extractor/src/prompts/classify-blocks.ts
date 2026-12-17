@@ -1,3 +1,4 @@
+import { compactHtml } from '@modernizer/schema'
 import * as cheerio from 'cheerio'
 
 import type { LlmTool } from '../llm-client.js'
@@ -16,6 +17,13 @@ export const withoutHiddenText = (html: string): string => {
 
 /** Per-block HTML cap keeps prompts within model context. */
 const MAX_BLOCK_HTML_CHARS = 12_000
+
+// A gallery's srcset lists alone can pass the cap, which cut off a third of one site's photos. Only a
+// long block is compacted, since that also drops the inline styles that carry background photos.
+export const blockHtml = (html: string): string => {
+  const visible = withoutHiddenText(html)
+  return (visible.length > MAX_BLOCK_HTML_CHARS ? compactHtml(visible) : visible).slice(0, MAX_BLOCK_HTML_CHARS)
+}
 
 export const classifyBlocksPrompt = (pageTitle: string, blocks: RawBlock[]): string => `
 You are extracting structured content from a web page for a site modernization tool.
@@ -56,7 +64,7 @@ Also classify the page archetype from this list:
 home | about | services | contact | blog | blog_post | team | pricing | faq | gallery | generic
 
 INPUT BLOCKS (${blocks.length} total):
-${JSON.stringify(blocks.map((b, i) => ({ index: i, html: withoutHiddenText(b.html).slice(0, MAX_BLOCK_HTML_CHARS) })), null, 2)}
+${JSON.stringify(blocks.map((b, i) => ({ index: i, html: blockHtml(b.html) })), null, 2)}
 
 EXAMPLES:
 Block with a large headline and a button → hero
