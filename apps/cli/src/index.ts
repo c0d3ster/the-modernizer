@@ -2,13 +2,12 @@
 import { config } from 'dotenv'
 import { resolve as resolvePath } from 'node:path'
 config({ path: resolvePath(process.cwd(), '.env') })
-import { access, writeFile, mkdir, readFile } from 'node:fs/promises'
+import { writeFile, mkdir, readFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { Command, Option } from 'commander'
 import { crawl, sampleRenderedBrand } from '@modernizer/crawler'
 import { COLOR_SOURCES, extract, getUsageStats, imageInventory, withColorSource } from '@modernizer/extractor'
 import type { ColorSourceChoice } from '@modernizer/extractor'
-import { localLogoUrl } from '@modernizer/generator-config'
 import { generateSite } from '@modernizer/generator-local'
 import { VERTICAL_IDS, siteSchemaSchema, verticalIdSchema } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
@@ -16,6 +15,7 @@ import { verticalFromBusinessType, verticalOf } from '@modernizer/design-guide'
 import { generateLovable } from '@modernizer/generator-lovable'
 import { generateWithClaude } from '@modernizer/generator-claude'
 import { readRunLead } from './from-run.js'
+import { checkLogo, isWebUrl, withLogo } from './logo.js'
 
 const slugify = (name: string): string =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -30,32 +30,6 @@ interface GenerateOptions {
 }
 
 const show = (dir: string): string => dir.replace(/\\/g, '/')
-
-const isWebUrl = (value: string): boolean => /^https?:\/\//i.test(value)
-
-interface ReplacementLogo {
-  // The schema for generators that write files, and the file they copy in
-  schema: SiteSchema
-  logoFile?: string
-  // Lovable builds online, so it can only use a logo with a web address
-  forLovable: SiteSchema
-}
-
-const withLogo = (schema: SiteSchema, logo: string | undefined): ReplacementLogo => {
-  if (!logo) return { schema, forLovable: schema }
-  if (isWebUrl(logo)) return { schema: { ...schema, logoUrl: logo }, forLovable: { ...schema, logoUrl: logo } }
-  const logoFile = resolve(logo)
-  return { schema: { ...schema, logoUrl: localLogoUrl(logoFile) }, logoFile, forLovable: schema }
-}
-
-/** Fails before any paid work when the --logo file is missing or not an image. */
-const checkLogo = async (logo: string | undefined): Promise<void> => {
-  if (!logo || isWebUrl(logo)) return
-  localLogoUrl(logo)
-  await access(resolve(logo)).catch(() => {
-    throw new Error(`--logo file not found: ${resolve(logo)}`)
-  })
-}
 
 const runLovable = async (schema: SiteSchema, opts: GenerateOptions): Promise<void> => {
   if (opts.logo && !isWebUrl(opts.logo)) process.stdout.write('  Lovable can\'t read a logo file from this computer, so it gets the original logo. Upload the new one in Lovable, or pass --logo a web address\n')
