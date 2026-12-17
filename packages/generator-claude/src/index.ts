@@ -13,13 +13,13 @@ import {
   resolvePalette,
 } from '@modernizer/generator-config'
 import { copyDeterministicComponents, headingClassesOf } from './component-copier.js'
-import { contentErrors, galleryErrors, headerErrors, siteFacts } from './content-check.js'
+import { contentErrors, galleryErrors, headerErrors, linkErrors, siteFacts } from './content-check.js'
 import { callClaudeForFiles, costForUsage, getUsageTotals, resetUsageTotals, type GeneratedFile } from './llm-client.js'
 import { mapWithConcurrency } from './concurrency.js'
 import { buildShellPrompt } from './prompts/shell-prompt.js'
 import { buildPagePrompt } from './prompts/page-prompt.js'
 import { fillMissingHeroImages } from './hero-image.js'
-import { isHomePage } from './route-utils.js'
+import { isHomePage, urlToRoutePath } from './route-utils.js'
 import { addSiteCredit, footerErrors } from './site-credit.js'
 import { extractDesignSystemSpec } from './design-system.js'
 import { profileFor, verticalOf } from '@modernizer/design-guide'
@@ -43,9 +43,10 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   // design system (spacing/card/heading/button conventions — see design-system.ts) that every
   // page call below needs, and it warms its own cache_control entry before anything else fires.
   const facts = siteFacts(schema)
+  const routes = new Set(['/', ...schema.pages.map((p) => urlToRoutePath(p.url, schema.rootUrl))])
   const shellResult = await callClaudeForFiles(buildShellPrompt(schema), 'shell', {
     verbose,
-    check: (files) => [...contentErrors(files, facts), ...footerErrors(files)],
+    check: (files) => [...contentErrors(files, facts), ...linkErrors(files, routes), ...footerErrors(files)],
   })
   const { spec: designSystemSpec, files: shellFiles, validationError } = extractDesignSystemSpec(shellResult)
 
@@ -68,13 +69,13 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   if (firstPage) {
     const firstPageFiles = await callClaudeForFiles(buildPagePrompt(schema, firstPage, designSystemSpec), firstPage.title, {
       verbose,
-      check: (files) => [...contentErrors(files, facts), ...galleryErrors(files, firstPage), ...(isHomePage(schema, firstPage) ? [] : headerErrors(files))],
+      check: (files) => [...contentErrors(files, facts), ...linkErrors(files, routes), ...galleryErrors(files, firstPage), ...(isHomePage(schema, firstPage) ? [] : headerErrors(files))],
     })
     const restPageFiles = (
       await mapWithConcurrency(restPages, PAGE_CONCURRENCY, (page) =>
         callClaudeForFiles(buildPagePrompt(schema, page, designSystemSpec), page.title, {
           verbose,
-          check: (files) => [...contentErrors(files, facts), ...galleryErrors(files, page), ...(isHomePage(schema, page) ? [] : headerErrors(files))],
+          check: (files) => [...contentErrors(files, facts), ...linkErrors(files, routes), ...galleryErrors(files, page), ...(isHomePage(schema, page) ? [] : headerErrors(files))],
         })
       )
     ).flat()

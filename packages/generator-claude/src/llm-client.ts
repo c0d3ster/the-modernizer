@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
+import { repairButtons } from './button-repair.js'
 import { repairEscapes } from './escape-repair.js'
 import { repairIcons } from './icon-check.js'
 import { syntaxErrors } from './syntax-check.js'
@@ -200,7 +201,7 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
     }
 
     // Repaired before any check, so the checks see what a visitor will read ("didn\u2019t" is a real quote)
-    const repaired = parsed.data.files.map((file) => ({ ...file, content: repairEscapes(file.path, file.content) }))
+    const repaired = parsed.data.files.map((file) => ({ ...file, content: repairButtons(file.path, repairEscapes(file.path, file.content)) }))
 
     // A corrupted line in a generated file breaks the whole build; retry the call when one parses badly
     const errors = syntaxErrors(repaired)

@@ -251,6 +251,9 @@ const CLAIMS: readonly { said: RegExp; backedBy: RegExp; label: string }[] = [
   { said: /\b24 7\b|\b24 hours?\b/, backedBy: /\b24 7\b|\b24 ?hours?\b|\b24hr/, label: '24-hour service' },
   // A bare "in an emergency, call 911" doesn't make the business an emergency service
   { said: /\bemergency (?:service|plumb|repair|call|response)/, backedBy: /\bemergency (?:services?|plumb|repairs?|response|work|dispatch|assistance|support|help)|\b(?:24 7|24 hours?) emergenc/, label: 'emergency service' },
+  { said: /\bup ?front pric/, backedBy: /\bup ?front\b|\btransparent pric/, label: 'upfront pricing' },
+  { said: /\bsame day\b/, backedBy: /\bsame day\b/, label: 'same-day service' },
+  { said: /\bfinancing\b/, backedBy: /\bfinanc/, label: 'financing' },
 ]
 
 // Attributes and properties that hold addresses and styling, never words a visitor reads
@@ -329,6 +332,39 @@ export const galleryErrors = (files: readonly { path: string; content: string }[
       return missing.length ? [`${path}: the gallery leaves out ${missing.length} of ${photos.length} photos. Add: ${missing.join(', ')}`] : []
     })
 }
+
+// A button that names an action, and the words in a page's path that show it can happen there
+const ACTION_LABEL = /^(?:schedule|book|reserve|request|get an? (?:free )?(?:quote|estimate))\b/
+const ACTION_PATH = /schedul|book|reserv|request|quote|estimate|appointment|contact|consult|order/i
+const FILE_PATH = /\.[a-z\d]{2,5}$/i
+
+/**
+ * Links that don't do what they say: to a page this site doesn't have, or a "Schedule service" button
+ * that only opens the services list.
+ */
+export const linkErrors = (files: readonly { path: string; content: string }[], routes: ReadonlySet<string>): string[] =>
+  files
+    .filter(({ path }) => path.endsWith('.tsx'))
+    .flatMap(({ path, content }) => {
+      const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+      const errors: string[] = []
+      const visit = (node: ts.Node): void => {
+        if (ts.isJsxElement(node)) {
+          const href = node.openingElement.attributes.properties.flatMap((p) =>
+            ts.isJsxAttribute(p) && p.name.getText(source) === 'href' && p.initializer && ts.isStringLiteral(p.initializer) ? [p.initializer.text] : []
+          )[0]
+          if (href?.startsWith('/') && !href.startsWith('//')) {
+            const route = href.split(/[?#]/)[0]?.replace(/\/$/, '') || '/'
+            const label = jsxText(node, source).replace(/\s+/g, ' ').trim()
+            if (!routes.has(route) && !FILE_PATH.test(route)) errors.push(`${path}: "${label}" links to ${href}, which is not a page on this site`)
+            else if (ACTION_LABEL.test(normalize(label)) && !ACTION_PATH.test(href)) errors.push(`${path}: "${label}" links to ${href}, where a visitor can't do that. Use the site's main action or leave the button out`)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+      return errors
+    })
 
 /** Inner pages that don't open with the shared title band, so one page's header never looks different from the rest. */
 export const headerErrors = (files: readonly { path: string; content: string }[]): string[] =>
