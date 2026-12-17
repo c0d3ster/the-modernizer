@@ -119,7 +119,7 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
 
   const finalize = (list: readonly GeneratedFile[]): GeneratedFile[] =>
     list.map((file) => {
-      const { content, replaced } = repairIcons(file.path, repairEscapes(file.path, file.content))
+      const { content, replaced } = repairIcons(file.path, file.content)
       if (replaced.length) process.stdout.write(`  [${label}] replaced icons lucide-react doesn't have: ${replaced.join(', ')}\n`)
       return { ...file, content }
     })
@@ -199,8 +199,11 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
       continue
     }
 
+    // Repaired before any check, so the checks see what a visitor will read ("didn\u2019t" is a real quote)
+    const repaired = parsed.data.files.map((file) => ({ ...file, content: repairEscapes(file.path, file.content) }))
+
     // A corrupted line in a generated file breaks the whole build; retry the call when one parses badly
-    const errors = syntaxErrors(parsed.data.files)
+    const errors = syntaxErrors(repaired)
     if (errors.length) {
       process.stderr.write(`  [${label}] generated code has syntax errors (attempt ${attempt}/${MAX_ATTEMPTS}): ${errors.slice(0, 3).join('; ')}\n`)
       if (attempt < MAX_ATTEMPTS) continue
@@ -208,17 +211,17 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
       // rather than lose the page (the warning above says why it may not build)
       if ((files = fallBack('the last attempt has syntax errors'))) continue
     } else {
-      lastValid = parsed.data.files
+      lastValid = repaired
     }
 
-    problems = errors.length ? [] : (check?.(parsed.data.files) ?? [])
+    problems = errors.length ? [] : (check?.(repaired) ?? [])
     if (problems.length) {
       process.stderr.write(`  [${label}] generated content has problems (attempt ${attempt}/${MAX_ATTEMPTS}):\n${problems.map((p) => `    - ${p}\n`).join('')}`)
       if (attempt < MAX_ATTEMPTS) continue
       process.stderr.write(`  [${label}] WARNING: kept the last attempt with the problems above; fix them by hand before showing this site\n`)
     }
 
-    files = finalize(parsed.data.files)
+    files = finalize(repaired)
 
     if (verbose) {
       process.stdout.write(
