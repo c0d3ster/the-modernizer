@@ -19,6 +19,13 @@ describe('compactHtml forms', () => {
   })
 })
 
+describe('lazy images', () => {
+  it('uses the real address when src is missing or a placeholder', () => {
+    expect(compactHtml('<img src="data:image/gif;base64,R0" data-src="/real.jpg" alt="Van">')).toBe('<img src="/real.jpg" alt="Van">')
+    expect(compactHtml('<img src="/shown.jpg" data-src="/other.jpg">')).toBe('<img src="/shown.jpg">')
+  })
+})
+
 describe('htmlToText', () => {
   it('returns decoded visible text', () => {
     expect(htmlToText(HTML)).toBe(`${QUOTE} ’25 & on`)

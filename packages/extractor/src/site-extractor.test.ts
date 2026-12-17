@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest'
 
-import { hexIn, siteExtractionResponseSchema } from './site-extractor.js'
+import { hexIn, siteExtractionResponseSchema, sloganOf } from './site-extractor.js'
+
+describe('sloganOf', () => {
+  it('keeps slogans and drops calls to action', () => {
+    for (const slogan of ['Honest work since 2003', 'Your call, our craft', 'Order in the court', 'Call the family you trust']) expect(sloganOf(slogan)).toBe(slogan)
+    for (const cta of ['CONTACT US BELOW FOR YOUR FREE ESTIMATE TODAY!', 'Call now', 'Book your appointment online', 'Click here', ' ', undefined]) expect(sloganOf(cta)).toBeUndefined()
+  })
+})
 
 describe('hexIn', () => {
   it('pulls the hex out of a candidate label the model echoed back', () => {

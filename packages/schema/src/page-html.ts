@@ -24,6 +24,8 @@ const TAG = /<(\/?)([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi
 // What a form needs to be understood (its fields' labels and where it posts); not data-* lookalikes
 const KEPT_ATTRIBUTE = /(?<![\w-])(href|src|alt|title|type|placeholder|value|aria-label|action)\s*=\s*("[^"]*"|'[^']*')/gi
 
+const LAZY_SOURCE = /(?<![\w-])data-(?:lazy-)?(?:src|original)\s*=\s*("[^"]*"|'[^']*')/i
+
 /**
  * HTML cut down to what a model needs: text, structure, links and images. Platform markup is mostly
  * attributes, wrappers and scripts, so a plain length cap on it can cut off every word on the page.
@@ -39,7 +41,8 @@ export const compactHtml = (html: string): string =>
       // Hidden inputs hold tokens and nonces: long, and nothing a reader sees
       if (tag === 'input' && /(?<![\w-])type\s*=\s*["']?hidden\b/i.test(attributes)) return ''
       const kept = [...attributes.matchAll(KEPT_ATTRIBUTE)].filter(([, , value]) => value && value.length > 2 && !/^["']data:/i.test(value)).map(([attribute]) => attribute)
-      return `<${[tag, ...kept].join(' ')}>`
+      const lazy = tag === 'img' && !kept.some((attribute) => /^src/i.test(attribute)) ? LAZY_SOURCE.exec(attributes)?.[1] : undefined
+      return `<${[tag, ...(lazy ? [`src=${lazy}`] : []), ...kept].join(' ')}>`
     })
     .replace(/\s+/g, ' ')
     .trim()
