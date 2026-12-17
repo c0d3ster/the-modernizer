@@ -5,6 +5,9 @@ import { hexIn, siteExtractionResponseSchema, sloganOf } from './site-extractor.
 describe('sloganOf', () => {
   it('keeps slogans and drops calls to action', () => {
     for (const slogan of ['Honest work since 2003', 'Your call, our craft', 'Order in the court', 'Call the family you trust']) expect(sloganOf(slogan)).toBe(slogan)
+    expect(sloganOf('Family owned since 1985. Free estimates!')).toBe('Family owned since 1985.')
+    expect(sloganOf('Made to order, baked fresh today')).toBe('Made to order, baked fresh today')
+    expect(sloganOf('Honest work. Call now! Free quotes today.')).toBe('Honest work.')
     for (const cta of ['CONTACT US BELOW FOR YOUR FREE ESTIMATE TODAY!', 'Call now', 'Book your appointment online', 'Click here', ' ', undefined]) expect(sloganOf(cta)).toBeUndefined()
   })
 })

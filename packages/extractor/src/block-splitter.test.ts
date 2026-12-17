@@ -37,4 +37,10 @@ describe('blockHtml', () => {
     expect(html.match(/<img/g)).toHaveLength(17)
     expect(html).toContain('Job 16')
   })
+
+  it('keeps CSS background photos of a long block as images', () => {
+    const filler = `<p>${'Words about the business. '.repeat(600)}</p>`
+    const html = blockHtml(`<div class="banner" style="background-image:url('/uploads/banner.jpg')">${filler}</div>`)
+    expect(html).toContain('<img src="/uploads/banner.jpg">')
+  })
 })

@@ -19,7 +19,7 @@ export const withoutHiddenText = (html: string): string => {
 const MAX_BLOCK_HTML_CHARS = 12_000
 
 // A gallery's srcset lists alone can pass the cap, which cut off a third of one site's photos. Only a
-// long block is compacted, since that also drops the inline styles that carry background photos.
+// long block is compacted, which turns the background photos in inline styles into images.
 export const blockHtml = (html: string): string => {
   const visible = withoutHiddenText(html)
   return (visible.length > MAX_BLOCK_HTML_CHARS ? compactHtml(visible) : visible).slice(0, MAX_BLOCK_HTML_CHARS)
