@@ -2,7 +2,7 @@ import { PageArchetype } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 import { describe, expect, it } from 'vitest'
 
-import { contentErrors, galleryErrors, headerErrors, siteFacts } from './content-check.js'
+import { contentErrors, galleryErrors, headerErrors, linkErrors, siteFacts } from './content-check.js'
 
 const schema: SiteSchema = {
   rootUrl: 'https://plumber.test/',
@@ -21,6 +21,19 @@ const schema: SiteSchema = {
   ],
 }
 const check = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(schema))
+
+describe('linkErrors', () => {
+  const run = (link: string): string[] => linkErrors([{ path: 'Navbar.tsx', content: `const a = ${link}` }], new Set(['/', '/services', '/contact']))
+
+  it('reports a link to a missing page and an action that leads nowhere', () => {
+    expect(run('<Link href="/schedule">Schedule service</Link>')).toEqual([expect.stringContaining('not a page on this site')])
+    expect(run('<Link href="/services"><Calendar className="size-4" />Schedule Service</Link>')).toEqual([expect.stringContaining("can't do that")])
+  })
+
+  it('accepts real pages, fitting actions, files and outside links', () => {
+    for (const link of ['<Link href="/services/">See our services</Link>', '<Link href="/contact#form">Request a quote</Link>', '<a href="/menu.pdf">Menu</a>', '<a href="https://x.test/book">Book now</a>', '<a href="tel:5">Call</a>']) expect(run(link)).toEqual([])
+  })
+})
 
 describe('galleryErrors', () => {
   it('names the gallery photos a page left out', () => {
