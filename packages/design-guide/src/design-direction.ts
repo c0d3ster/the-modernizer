@@ -25,7 +25,7 @@ export const designDirection = (profile: VerticalProfile, mainAction: string | n
   const problems = PROBLEM_RULES.filter((r) => (r.scoring.type === 'fixed' ? r.scoring.points : r.scoring.max) >= GENERATOR_PROBLEM_MIN_POINTS)
 
   return `## Design Direction (${profile.label})
-Learned from hand-rated local sites in this vertical: follow it so the site has the character of the business, not a generic template.
+Learned from hand-rated local sites in this vertical: follow it so the site has the character of the business, not a generic template. It describes the vertical, not this business: show a credential, offer, promise or action it names only when this site's content has it.
 
 ${profile.character}
 
