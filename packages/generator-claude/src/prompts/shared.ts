@@ -1,4 +1,5 @@
 import type { BrandColors, NavItem, SiteContact, SiteImage, SiteSchema } from '@modernizer/schema'
+import { imageKey } from '@modernizer/schema'
 import { designDirection, profileFor, verticalOf } from '@modernizer/design-guide'
 import { relativizeNavItems } from '../route-utils.js'
 import { homeRoutePath, reconcileNav, withHomeLink } from '../nav-reconciliation.js'
@@ -40,7 +41,27 @@ const PROMPT_PHOTOS = 12
 // Many small businesses' best brand asset is an illustrated emblem that the old site showed big
 // over its hero photo; shrinking it to a 44px header mark throws that away.
 export const LOGO_HERO_RULE =
-  'If the logo is an emblem or illustrated mark (not just a line of text), also feature it large in the home hero: on desktop in its own column beside the headline and actions (about max-w-md), stacked above them on phones. Then lighten the hero photo with a light wash (e.g. a `from-background/95 via-background/85 to-background/60` gradient) and use dark text, so a dark or brand-colored logo stays legible. On a brand-colored or dark surface such as the footer, set the logo on a solid light badge (e.g. a `bg-background` circle of equal width and height, `shrink-0`, with a soft ring and shadow) so its colors never blend into the background. A logo that already sits on its own solid disc or badge needs no second one around it.'
+  'If the logo is an emblem or illustrated mark (not just a line of text), also feature it large in the home hero: on desktop in its own column beside the headline and actions (about max-w-md), stacked above them on phones. Then lighten the hero photo with a light wash (e.g. a `from-background/95 via-background/85 to-background/60` gradient) and use dark text, so a dark or brand-colored logo stays legible.'
+
+// A van or storefront with the name on it already does the logo's job in the hero
+const BRANDED_HERO_RULE =
+  'The home hero photo already shows the business\'s name or logo, so do not feature the logo in the hero: beside the photo it would say the same thing twice. Set light text over the photo on a dark scrim as described for the hero photo, and the logo stays in the header.'
+
+// An even tint strong enough for the words hides the photo; one weak enough to show it leaves the words hard to read
+export const HERO_SCRIM_RULE =
+  'Text set over a photo sits on a directional scrim, strongest behind the words and fading out where there are none: on desktop, with the text on the left, a left-to-right gradient nearly solid behind it and almost clear over the far side (e.g. `lg:bg-gradient-to-r lg:from-black/90 lg:via-black/65 lg:to-black/10`), so the photo shows where there is no text. On phones the text spans the width, so the gradient runs bottom-up instead, at least as strong behind the text (e.g. `bg-gradient-to-t from-black/90 via-black/70 to-black/30`). A light wash for a dark logo takes the same shape in the background color. Never an even, weak tint over a busy photo.'
+
+const LOGO_BADGE_RULE =
+  'On a brand-colored or dark surface such as the footer, set the logo on a solid light badge (e.g. a `bg-background` circle of equal width and height, `shrink-0`, with a soft ring and shadow) so its colors never blend into the background. A logo that already sits on its own solid disc or badge needs no second one around it.'
+
+const BRAND_WORDS = /\b(logo|lettered|lettering|branding|branded|decal|sign(?:age)?)\b/i
+
+/** Whether a photo's description says it shows the business's name or mark (a lettered van, a sign). */
+export const showsBrand = (shows: string | undefined, siteName: string): boolean => {
+  if (!shows) return false
+  const name = siteName.replace(/\b(llc|inc|co|ltd|the)\b\.?/gi, '').trim().toLowerCase()
+  return BRAND_WORDS.test(shows) || (name.length > 2 && shows.toLowerCase().includes(name))
+}
 
 // Below this a logo looks soft when featured large; small businesses often only have a social avatar
 const LARGE_LOGO_MIN_WIDTH = 400
@@ -57,28 +78,33 @@ export const fileWidthOf = (image: SiteImage | undefined): number | undefined =>
   return encoded ? Number(encoded) : undefined
 }
 
-const logoFeatureRule = (width: number | undefined): string =>
-  width !== undefined && width < LARGE_LOGO_MIN_WIDTH
-    ? `The logo file is only ${width}px wide: never show it wider than ${width}px anywhere, or it turns blurry. ${LOGO_HERO_RULE.replace('(about max-w-md)', `(at most ${width}px wide)`)}`
-    : LOGO_HERO_RULE
+const logoFeatureRule = (width: number | undefined, brandedHero: boolean): string => {
+  const small = width !== undefined && width < LARGE_LOGO_MIN_WIDTH
+  const hero = brandedHero ? BRANDED_HERO_RULE : small ? LOGO_HERO_RULE.replace('(about max-w-md)', `(at most ${width}px wide)`) : LOGO_HERO_RULE
+  return [small && `The logo file is only ${width}px wide: never show it wider than ${width}px anywhere, or it turns blurry.`, hero, LOGO_BADGE_RULE].filter(Boolean).join(' ')
+}
 
 /** One image as a prompt line: its URL, what it shows, and whether it may be cropped. */
 export const formatPhoto = ({ url, description, alt, isGraphic }: SiteImage): string =>
   `- ${url}${(description ?? alt) ? ` (shows: ${description ?? alt})` : ''}${isGraphic ? ' [GRAPHIC: never crop]' : ''}`
 
 export const GRAPHIC_RULE =
-  'An image marked [GRAPHIC: never crop] is a banner, sign, scan or illustration. Show all of it: give `next/image` a `width` and `height` with `h-auto w-full object-contain`, or an `object-contain` box. Never use `object-cover`, a fixed photo frame or a background for it, `rounded-full` or `overflow-hidden` with a rounded frame that cuts its corners, and never present it as a photo of the team or the work. In a gallery, put graphics in their own section, apart from the photo grid, with `items-start` so a tall scan does not stretch its neighbors into blank cards. The same file with another `?w=` is the same graphic. Write alt text from what an image "shows"; without that, keep it generic and never guess what is in it.'
+  'An image marked [GRAPHIC: never crop] is a banner, sign, scan or illustration. Show all of it: give `next/image` a `width` and `height` with `h-auto w-full object-contain`, or an `object-contain` box. Never use `object-cover`, a fixed photo frame or a background for it, `rounded-full` or `overflow-hidden` with a rounded frame that cuts its corners, and never present it as a photo of the team or the work. In a gallery, put graphics in their own section, apart from the photo grid, with `items-start` so a tall scan does not stretch its neighbors into blank cards. Outside a gallery, a column holds one image: never stack two graphics (such as a logo and a mascot) on top of each other; give the second its own section, or leave it out. The same file with another `?w=` is the same graphic. Write alt text from what an image "shows"; without that, keep it generic and never guess what is in it.'
 
 /** The logo and the site's own photos, so the new site shows the real business instead of stock or nothing. */
 export const formatImages = (schema: SiteSchema): string => {
   const logo = schema.images?.find((i) => i.url === schema.logoUrl)
   const logoAlt = logo?.alt
   const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.url !== schema.heroImageUrl).slice(0, PROMPT_PHOTOS)
+  // What the hero shows decides whether a large logo beside it would only repeat it
+  const heroKey = schema.heroImageUrl && imageKey(schema.heroImageUrl)
+  const hero = heroKey ? schema.images?.find((i) => imageKey(i.url) === heroKey) : undefined
+  const heroShows = hero?.description ?? hero?.alt
   const lines = [
     schema.logoUrl
-      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${logoFeatureRule(fileWidthOf(logo))}`
+      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${logoFeatureRule(fileWidthOf(logo), showsBrand(heroShows, schema.siteName))}`
       : '- Logo: none found. Set the site name as a text wordmark in the heading font.',
-    schema.heroImageUrl && `- Home hero photo (already chosen as the best of the site's photos): ${schema.heroImageUrl}`,
+    schema.heroImageUrl && `- Home hero photo (already chosen as the best of the site's photos): ${schema.heroImageUrl}${heroShows ? ` (shows: ${heroShows})` : ''}. ${HERO_SCRIM_RULE}`,
     photos.length > 0 &&
       `- Other photos from the site, in page order. Use them where a section benefits from a picture (about, team, services, a gallery); never repeat one, and leave out any that would not fit:\n${photos.map((p) => `  ${formatPhoto(p)}`).join('\n')}`,
     `- ${GRAPHIC_RULE}`,
