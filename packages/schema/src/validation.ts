@@ -247,6 +247,14 @@ export const siteImageSchema = z.object({
   order: z.number().int().nonnegative(),
 })
 
+export const skippedItemSchema = z.object({
+  kind: z.enum(['form', 'embed']),
+  summary: z.string(),
+  target: z.string().optional(),
+  pages: z.array(z.string()),
+  everyPage: z.boolean().optional(),
+})
+
 const brandPairSchema = z.object({ primary: z.string(), secondary: z.string().optional() })
 
 export const siteSchemaSchema = z.object({
@@ -264,4 +272,5 @@ export const siteSchemaSchema = z.object({
   footer: siteContactSchema.optional(),
   generator: siteGeneratorPreferencesSchema.optional(),
   vertical: verticalIdSchema.optional(),
+  skipped: z.array(skippedItemSchema).optional(),
 })

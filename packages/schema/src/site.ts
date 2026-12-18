@@ -74,6 +74,19 @@ export interface SiteImage {
   order: number
 }
 
+/** Something on the old site that the new one does not rebuild, so a person can decide what to do about it. */
+export interface SkippedItem {
+  kind: 'form' | 'embed'
+  /** What it is, e.g. "Form with Name, Email, Phone Number, Description" */
+  summary: string
+  /** Where a form sends its entries, or what an embed shows, when that is another site */
+  target?: string
+  /** Paths of the pages it was on */
+  pages: string[]
+  /** It was on every crawled page (usually the header or footer) */
+  everyPage?: boolean
+}
+
 export interface SiteSchema {
   rootUrl: string
   siteName: string
@@ -95,4 +108,6 @@ export interface SiteSchema {
   generator?: SiteGeneratorPreferences
   /** What the business does; picks the generators' design profile. Detected when not set. */
   vertical?: VerticalId
+  /** Forms and embeds on the old site that the schema does not carry, for the run's skipped report. */
+  skipped?: SkippedItem[]
 }

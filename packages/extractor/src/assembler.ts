@@ -21,6 +21,7 @@ import { chooseHeroImage } from './hero-choice.js'
 import { contactInfo, navItems, socialLinks } from './site-content.js'
 import { formerHosts, rehostLinks } from './former-host.js'
 import { tidyHomeBlocks, withoutGraphicBackgrounds } from './tidy-home.js'
+import { skippedContent } from './skipped-content.js'
 import type { CrawlResult } from '@modernizer/schema'
 
 export interface ExtractOptions {
@@ -171,6 +172,13 @@ export const extract = async (
   // Whatever band still has a graphic as its background goes without: a generator would crop it
   for (const page of pages) page.blocks = withoutGraphicBackgrounds(page.blocks, images)
 
+  // Forms and embeds the pages had that the schema doesn't carry: the run reports them instead of losing them quietly
+  const skipped = skippedContent(
+    uniqueResults.map((r) => ({ url: r.finalUrl || r.url, rawHtml: r.rawHtml })),
+    pages.flatMap((page) => page.blocks)
+  )
+  if (skipped.length) console.log(`  skipped: ${skipped.map(({ summary }) => summary).join('; ')}`)
+
   const siteSchema = {
     rootUrl,
     siteName: siteData.siteName,
@@ -184,6 +192,7 @@ export const extract = async (
     nav,
     ...(footer && { footer }),
     pages,
+    ...(skipped.length > 0 && { skipped }),
   }
 
   // validate the whole thing before returning

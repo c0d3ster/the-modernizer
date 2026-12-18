@@ -30,12 +30,18 @@ const usage: UsageTotals = { calls: 0, inputTokens: 0, outputTokens: 0, cacheCre
 
 export const getUsageTotals = (): UsageTotals => ({ ...usage })
 
+// Check problems still there after the last retry, labelled by call, for the run's skipped report
+const unresolved: string[] = []
+
+export const getUnresolvedProblems = (): string[] => [...unresolved]
+
 export const resetUsageTotals = (): void => {
   usage.calls = 0
   usage.inputTokens = 0
   usage.outputTokens = 0
   usage.cacheCreationTokens = 0
   usage.cacheReadTokens = 0
+  unresolved.length = 0
 }
 
 export const costForUsage = (u: UsageTotals): number =>
@@ -128,6 +134,7 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
   const fallBack = (why: string): GeneratedFile[] | undefined => {
     if (!lastValid) return undefined
     process.stderr.write(`  [${label}] ${why}; kept the latest valid attempt\n`)
+    unresolved.push(`${label}: ${why}; kept an earlier attempt`)
     return finalize(lastValid)
   }
 
@@ -220,6 +227,7 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
       process.stderr.write(`  [${label}] generated content has problems (attempt ${attempt}/${MAX_ATTEMPTS}):\n${problems.map((p) => `    - ${p}\n`).join('')}`)
       if (attempt < MAX_ATTEMPTS) continue
       process.stderr.write(`  [${label}] WARNING: kept the last attempt with the problems above; fix them by hand before showing this site\n`)
+      unresolved.push(...problems.map((problem) => `${label}: ${problem}`))
     }
 
     files = finalize(repaired)
