@@ -15,6 +15,7 @@ import { verticalFromBusinessType, verticalOf } from '@modernizer/design-guide'
 import { generateLovable } from '@modernizer/generator-lovable'
 import { generateWithClaude } from '@modernizer/generator-claude'
 import { readRunLead } from './from-run.js'
+import { skippedLines } from '@modernizer/generator-config'
 import { checkLogo, isWebUrl, withLogo } from './logo.js'
 
 const slugify = (name: string): string =>
@@ -36,8 +37,15 @@ const runLovable = async (schema: SiteSchema, opts: GenerateOptions): Promise<vo
   await generateLovable(schema, opts.verbose)
 }
 
-/** Stage 3: one generator, or all three from the same schema with --compare. */
+/** Stage 3, then what the new site leaves out, so no form or embed goes missing without anyone hearing of it. */
 const runGenerators = async (original: SiteSchema, opts: GenerateOptions, log: (msg: string) => void): Promise<void> => {
+  await runEachGenerator(original, opts, log)
+  const skipped = skippedLines(original.skipped)
+  if (skipped.length) log(`\nNot carried over from the old site (forms need somewhere to send entries):\n${skipped.map((line) => `  - ${line}`).join('\n')}`)
+}
+
+/** One generator, or all three from the same schema with --compare. */
+const runEachGenerator = async (original: SiteSchema, opts: GenerateOptions, log: (msg: string) => void): Promise<void> => {
   const { schema, logoFile, forLovable } = withLogo(original, opts.logo)
   const outDir = resolve(opts.output ?? join('.generated', slugify(schema.siteName)))
   if (opts.compare) {

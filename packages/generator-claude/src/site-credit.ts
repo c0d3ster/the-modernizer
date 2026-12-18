@@ -1,3 +1,4 @@
+import type { SocialLink } from '@modernizer/schema'
 import type { GeneratedFile } from './llm-client.js'
 
 export const FOOTER_PATH = 'src/components/layout/Footer.tsx'
@@ -6,9 +7,27 @@ const FOOTER_END = '</footer>'
 
 const isFooter = ({ path }: GeneratedFile): boolean => path === FOOTER_PATH
 
-/** The credit goes in front of the closing tag, so a footer without one has to be written again. */
-export const footerErrors = (files: readonly GeneratedFile[]): string[] =>
-  files.filter((f) => isFooter(f) && !f.content.includes(FOOTER_END)).map(({ path }) => `${path}: wrap the whole footer in one <footer> element`)
+// A profile counts as linked by its host and path: tracking parameters on the old link can go
+const profileKey = (url: string): string => {
+  try {
+    const { host, pathname } = new URL(url)
+    return `${host}${pathname.replace(/\/+$/, '')}`
+  } catch {
+    return url
+  }
+}
+
+/**
+ * The credit goes in front of the closing tag, so a footer without one has to be written again.
+ * Every profile the old site linked stays linked: a network without an icon is no reason to drop it.
+ */
+export const footerErrors = (files: readonly GeneratedFile[], socialLinks: readonly SocialLink[] = []): string[] =>
+  files.filter(isFooter).flatMap(({ path, content }) => [
+    ...(content.includes(FOOTER_END) ? [] : [`${path}: wrap the whole footer in one <footer> element`]),
+    ...socialLinks
+      .filter(({ url }) => !content.includes(profileKey(url)))
+      .map(({ platform, url }) => `${path}: link the ${platform} profile (${url}); with no lucide-react icon for it, use its name as a small text link`),
+  ])
 
 const withCredit = (source: string): string => {
   const end = source.lastIndexOf(FOOTER_END)

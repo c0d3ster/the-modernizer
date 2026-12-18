@@ -29,4 +29,15 @@ describe('footerErrors', () => {
     expect(footerErrors([{ path: FOOTER_PATH, content: '<div />' }])).toHaveLength(1)
     expect(footerErrors([footer()])).toEqual([])
   })
+
+  it('asks for every profile the old site linked, tracking parameters or not', () => {
+    const yelp = { platform: 'yelp', url: 'https://www.yelp.com/biz/stacey-plumbing?osq=Stacey' }
+    const facebook = { platform: 'facebook', url: 'https://www.facebook.com/stacey/' }
+    const linked = footer().content.replace('</footer>', '<a href="https://www.facebook.com/stacey">f</a></footer>')
+    const errors = footerErrors([{ path: FOOTER_PATH, content: linked }], [yelp, facebook])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('yelp profile')
+    const both = linked.replace('</footer>', '<a href="https://www.yelp.com/biz/stacey-plumbing">Yelp</a></footer>')
+    expect(footerErrors([{ path: FOOTER_PATH, content: both }], [yelp, facebook])).toEqual([])
+  })
 })
