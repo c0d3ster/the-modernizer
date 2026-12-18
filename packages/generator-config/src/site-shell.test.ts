@@ -1,6 +1,10 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { PageArchetype } from '@modernizer/schema'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
-import { generateFavicon, generateIconSvg, generateMetadataExport, monogram, siteOrigin } from './site-shell.js'
+import { generateFavicon, generateIconSvg, generateMetadataExport, installLogo, localLogoUrl, monogram, siteOrigin } from './site-shell.js'
 
 const schema = {
   siteName: 'The Correll Firm',
@@ -21,9 +25,53 @@ describe('generateMetadataExport', () => {
 
   it('falls back to the logo, then to a text-only card', () => {
     expect(generateMetadataExport({ ...schema, heroImageUrl: undefined, logoUrl: 'https://correllfirm.com/logo.png' })).toContain('logo.png')
-    const bare = generateMetadataExport({ ...schema, heroImageUrl: '/local.jpg' })
+    const bare = generateMetadataExport({ ...schema, heroImageUrl: 'data:image/png;base64,AAAA' })
     expect(bare).not.toContain('images:')
     expect(bare).toContain("card: 'summary'")
+  })
+
+  it('accepts a path on the site, since metadataBase makes it a full address, but not an SVG logo', () => {
+    expect(generateMetadataExport({ ...schema, heroImageUrl: undefined, logoUrl: '/logo.png' })).toContain('images: [{ url: "/logo.png"')
+    expect(generateMetadataExport({ ...schema, heroImageUrl: '/local.jpg' })).toContain('images: [{ url: "/local.jpg"')
+    const svg = generateMetadataExport({ ...schema, heroImageUrl: undefined, logoUrl: '/logo.svg' })
+    expect(svg).not.toContain('images:')
+    expect(svg).toContain("card: 'summary'")
+  })
+})
+
+describe('description without a slogan', () => {
+  const describedBy = (body: string): string =>
+    generateMetadataExport({ siteName: 'Brant', rootUrl: 'https://brant.test/', pages: [{ url: 'https://brant.test/', title: 'Brant', archetype: PageArchetype.Home, blocks: [{ type: 'text_section', body }] }] })
+
+  it('uses the home page\'s opening sentence, cut at a word when it is long', () => {
+    expect(describedBy(`Brant has fixed pipes in Winchester since 2003. ${'More text. '.repeat(30)}`)).toContain('description: "Brant has fixed pipes in Winchester since 2003.')
+    expect(describedBy('plumbing '.repeat(40))).toMatch(/description: "(plumbing ){5,}plumbing…"/)
+    expect(generateMetadataExport({ siteName: 'Brant', rootUrl: 'https://brant.test/' })).toContain('description: "Brant"')
+  })
+})
+
+describe('description sources', () => {
+  const home = (blocks: NonNullable<Parameters<typeof generateMetadataExport>[0]['pages']>[number]['blocks'], metaDescription?: string): string =>
+    generateMetadataExport({ siteName: 'Brant', rootUrl: 'https://brant.test/', pages: [{ url: 'https://brant.test/', title: 'Brant', archetype: PageArchetype.Home, ...(metaDescription && { metaDescription }), blocks }] })
+  const prose = { type: 'text_section' as const, body: 'Brant has fixed pipes in Winchester since 2003, and we still answer every call.' }
+
+  it('prefers the home meta description, then the hero subheading, then prose', () => {
+    expect(home([prose], 'Winchester plumbers who show up on time.')).toContain('description: "Winchester plumbers who show up on time."')
+    expect(home([{ type: 'hero', heading: 'Brant', subheading: 'Plumbing done right, the first time around.' }, prose])).toContain('description: "Plumbing done right, the first time around."')
+    expect(home([prose])).toContain('description: "Brant has fixed pipes')
+  })
+
+  it('skips opening hours, platform filler and calls to action', () => {
+    const hours = { type: 'text_section' as const, body: 'Monday - Friday 8am - 5pm, Saturday 9am - 1pm' }
+    expect(home([hours, prose])).toContain('description: "Brant has fixed pipes')
+    expect(home([hours, prose], 'Visit the post for more.')).toContain('description: "Brant has fixed pipes')
+    expect(home([prose], 'Call us today for a free estimate!')).toContain('description: "Brant has fixed pipes')
+    expect(home([hours])).toContain('description: "Brant"')
+  })
+
+  it('cuts a long meta description at a sentence', () => {
+    const long = `Brant has fixed pipes in Winchester since 2003. ${'More words here. '.repeat(30)}`
+    expect(home([], long)).toMatch(/description: "Brant has fixed pipes in Winchester since 2003\. [^"]{0,115}\."/)
   })
 })
 
@@ -54,6 +102,21 @@ describe('favicon', () => {
       expect(await generateFavicon(site, palette)).toContain('>B</text>')
     } finally {
       vi.restoreAllMocks()
+    }
+  })
+
+  it('uses a replacement logo file for the site and the favicon, and refuses other files', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'logo-'))
+    try {
+      const file = join(dir, 'New Logo.PNG')
+      await writeFile(file, 'png')
+      expect(localLogoUrl(file)).toBe('/logo.png')
+      await installLogo(dir, file)
+      expect(await readFile(join(dir, 'public/logo.png'), 'utf8')).toBe('png')
+      expect(await generateFavicon({ siteName: 'Brant', logoUrl: '/logo.png' }, { primary: '#000000', primaryForeground: '#ffffff' }, file)).toContain('data:image/png;base64,')
+      expect(() => localLogoUrl('logo.pdf')).toThrow('not a logo image')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 

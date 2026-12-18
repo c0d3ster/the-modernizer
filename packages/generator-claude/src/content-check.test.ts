@@ -2,7 +2,7 @@ import { PageArchetype } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 import { describe, expect, it } from 'vitest'
 
-import { contentErrors, headerErrors, siteFacts } from './content-check.js'
+import { contentErrors, galleryErrors, headerErrors, linkErrors, siteFacts } from './content-check.js'
 
 const schema: SiteSchema = {
   rootUrl: 'https://plumber.test/',
@@ -21,6 +21,35 @@ const schema: SiteSchema = {
   ],
 }
 const check = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(schema))
+
+describe('linkErrors', () => {
+  const run = (link: string): string[] => linkErrors([{ path: 'Navbar.tsx', content: `const a = ${link}` }], new Set(['/', '/services', '/contact']))
+
+  it('reports a link to a missing page and an action that leads nowhere', () => {
+    expect(run('<Link href="/schedule">Schedule service</Link>')).toEqual([expect.stringContaining('not a page on this site')])
+    expect(run('<Link href="/services"><Calendar className="size-4" />Schedule Service</Link>')).toEqual([expect.stringContaining("can't do that")])
+  })
+
+  it('accepts real pages, fitting actions, files and outside links', () => {
+    for (const link of ['<Link href="/services/">See our services</Link>', '<Link href="/contact#form">Request a quote</Link>', '<a href="/menu.pdf">Menu</a>', '<a href="https://x.test/book">Book now</a>', '<a href="tel:5">Call</a>']) expect(run(link)).toEqual([])
+  })
+})
+
+describe('galleryErrors', () => {
+  it('names the gallery photos a page left out', () => {
+    const page = { ...schema.pages[0]!, blocks: [{ type: 'image_gallery' as const, images: [{ url: 'https://plumber.test/a.jpg?w=9' }, { url: 'https://plumber.test/b.jpg' }] }] }
+    expect(galleryErrors([{ path: 'src/app/gallery/page.tsx', content: '<Image src="https://plumber.test/a.jpg" />' }], page)).toEqual([expect.stringContaining('1 of 2 photos. Add: https://plumber.test/b.jpg')])
+    expect(galleryErrors([{ path: 'src/app/gallery/page.tsx', content: "const files = 'a.jpg b.jpg'" }], page)).toEqual([])
+  })
+})
+
+describe('invented claims', () => {
+  it('reports a legal or safety claim the site never made, and accepts one it did', () => {
+    expect(check('const a = <p>Licensed &amp; insured</p>')).toHaveLength(2)
+    expect(contentErrors([{ path: 'page.tsx', content: 'const a = <p>Licensed plumbers</p>' }], siteFacts({ ...schema, footer: { license: '2705' } }))).toEqual([])
+    expect(check('const a = <p>Call us for repairs</p>')).toEqual([])
+  })
+})
 
 describe('headerErrors', () => {
   it('reports an inner page that writes its own title band', () => {
@@ -133,3 +162,75 @@ describe('contentErrors', () => {
     expect(run('const a = <Image src="https://plumber.test/image.php?id=1&w=800" className="object-cover" />')).toHaveLength(1)
   })
 })
+
+describe('galleryErrors by whole URL', () => {
+  const gallery = (...urls: string[]) => ({ ...schema.pages[0]!, blocks: [{ type: 'image_gallery' as const, images: urls.map((url) => ({ url })) }] })
+  const run = (content: string, page: ReturnType<typeof gallery>): string[] => galleryErrors([{ path: 'src/app/gallery/page.tsx', content }], page)
+
+  it('does not find 1.jpg inside 11.jpg, or one image.php id in another', () => {
+    expect(run('<Image src="https://plumber.test/11.jpg" />', gallery('https://plumber.test/1.jpg'))).toHaveLength(1)
+    expect(run('<Image src="https://plumber.test/image.php?id=12" />', gallery('https://plumber.test/image.php?id=1'))).toHaveLength(1)
+    expect(run('<Image src="https://plumber.test/image.php?id=1" />', gallery('https://plumber.test/image.php?id=1'))).toEqual([])
+  })
+
+  it('does not match a URL ending in a slash against anything', () => {
+    expect(run('<Image src="https://plumber.test/a.jpg" />', gallery('https://plumber.test/photos/'))).toHaveLength(1)
+  })
+
+  it('accepts URLs built from a base constant and a file name', () => {
+    expect(run('const a = <Image src={`${BASE}/job1.jpg`} />', gallery('https://plumber.test/uploads/job1.jpg'))).toEqual([])
+    expect(run('const a = <Image src={`${BASE}/job11.jpg`} />', gallery('https://plumber.test/uploads/job1.jpg'))).toHaveLength(1)
+  })
+})
+
+describe('claims in code', () => {
+  it('ignores image URLs, links and class names', () => {
+    expect(check('const a = <img src="/uploads/emergency-repair.jpg" alt="Van" className="emergency-service" />')).toEqual([])
+    expect(check('const a = <a href="/guaranteed-lowest-price">Prices</a>')).toEqual([])
+    expect(check("import x from '@/components/emergency-service'\nconst a = <p>Hi</p>")).toEqual([])
+    expect(check("const a = { src: '/images/licensed-and-insured.png' }")).toEqual([])
+  })
+
+  it('counts alt, title and aria-label text, and the fixed text of templates', () => {
+    expect(check('const a = <img src="/a.jpg" alt="Licensed plumber at work" />')).toHaveLength(1)
+    expect(check('const a = <a href="/x" aria-label="Fully bonded team">x</a>')).toHaveLength(1)
+    expect(check('const a = <p>{`Licensed and insured in ${city}`}</p>')).toHaveLength(2)
+  })
+
+  it('accepts a claim that a nav label or an image alt text on the site makes', () => {
+    const withNav: SiteSchema = { ...schema, nav: [{ label: 'Home', url: '/', children: [{ label: '24/7 Service', url: '/s' }, { label: 'Warranty', url: '/w' }] }] }
+    const run = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(withNav))
+    expect(run('const a = <p>24/7 service and a warranty</p>')).toEqual([])
+    const withAlt: SiteSchema = { ...schema, images: [{ url: 'https://plumber.test/s.jpg', alt: 'Certified technician', kind: 'photo', pageUrl: 'https://plumber.test/', order: 1 }] }
+    expect(contentErrors([{ path: 'page.tsx', content: 'const a = <p>Certified technicians</p>' }], siteFacts(withAlt))).toEqual([])
+  })
+
+  it('does not take loose words for the claim', () => {
+    const facts = (text: string): ReturnType<typeof siteFacts> =>
+      siteFacts({ ...schema, pages: [{ ...schema.pages[0]!, blocks: [{ type: 'generic_section', rawHtml: `<p>${text}</p>` }] }] })
+    const run = (content: string, text: string): string[] => contentErrors([{ path: 'page.tsx', content }], facts(text))
+    expect(run('const a = <p>Fully insured</p>', 'We work with all insurance companies')).toHaveLength(1)
+    expect(run('const a = <p>Bonded</p>', 'Bonding and permits handled')).toHaveLength(1)
+    expect(run('const a = <p>Certified</p>', 'Gift certificates available')).toHaveLength(1)
+    expect(run('const a = <p>Fully insured</p>', 'We are fully insured')).toEqual([])
+    expect(run('const a = <p>Certified</p>', 'Our certification is current')).toEqual([])
+    expect(run('const a = <p>Emergency service</p>', 'In an emergency call 911')).toHaveLength(1)
+  })
+})
+
+describe('rounded frames', () => {
+  const logoSchema: SiteSchema = { ...schema, logoUrl: 'https://plumber.test/mascot.png', images: [{ url: 'https://plumber.test/mascot.png', kind: 'logo', isGraphic: true, pageUrl: 'https://plumber.test/', order: 0 }, ...(schema.images ?? [])] }
+  const run = (content: string): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(logoSchema))
+
+  it('accepts rounded-full with object-contain and padding on a graphic, and still reports it without padding', () => {
+    expect(run('const a = <Image src="https://plumber.test/banner.jpg" className="h-12 w-12 rounded-full object-contain p-1" />')).toEqual([])
+    expect(run('const a = <Image src="https://plumber.test/banner.jpg" className="h-12 w-12 rounded-full object-contain" />')).toHaveLength(1)
+    expect(run('const a = <Image src="https://plumber.test/banner.jpg" className="h-12 w-12 rounded-full object-contain p-0" />')).toHaveLength(1)
+    expect(run('const a = <Image src="https://plumber.test/banner.jpg" className="rounded-full object-cover p-2" />')).toHaveLength(1)
+  })
+
+  it('never reports the logo', () => {
+    expect(run('const a = <Image src="https://plumber.test/mascot.png" className="rounded-full object-cover" />')).toEqual([])
+  })
+})
+

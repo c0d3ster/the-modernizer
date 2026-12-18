@@ -1,3 +1,5 @@
+import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
 import type { VerticalProfile } from '@modernizer/design-guide'
 import type { SiteSchema } from '@modernizer/schema'
 import type { Palette } from './config-generator.js'
@@ -26,8 +28,13 @@ export const fontSetup = ({ theme }: VerticalProfile): FontSetup => {
 
 const unwrapWayback = (url: string): string => url.match(/^https?:\/\/web\.archive\.org\/web\/[^/]+\/(.+)$/)?.[1] ?? url
 
+// Share previews don't draw SVG images
+const isSvg = (url: string): boolean => /\.svg(?:[?#]|$)/i.test(url)
+
+/** A web address, or a path on the site itself, which metadataBase turns into one. */
 const absoluteUrl = (url: string | undefined): string | undefined => {
   if (!url) return undefined
+  if (url.startsWith('/') && !url.startsWith('//')) return url
   try {
     const parsed = new URL(url)
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : undefined
@@ -45,14 +52,55 @@ export const siteOrigin = (rootUrl: string): string => {
   }
 }
 
+// About what a search result shows before cutting off
+const MAX_DESCRIPTION = 160
+
+const tidy = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+const TIME = /\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)/gi
+const DAY = '(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\\.?'
+const HOURS_LIKE = new RegExp(`^(?:our |business |opening |office |store )?hours\\b|\\b${DAY}\\s*(?:-|–|—|to|through|&|and|,)\\s*${DAY}.{0,25}\\d|\\b${DAY}:?\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)`, 'i')
+// What a blog platform prints in place of a post's text, and buttons written as sentences
+const FILLER = /\bvisit the post\b|\b(?:read|learn|view|see) more\b|\bcontinue reading\b/i
+const CALL_TO_ACTION = /^(?:call|contact|book|click|schedule|request|email|text|order|sign up|subscribe|get (?:a|your|started|in touch)|reach out|stop by)\b/i
+const MIN_WORDS = 5
+
+/** Text fit to describe the business: not opening hours, platform filler, a call to action or a few stray words. */
+const usable = (text: string | undefined): text is string => {
+  if (!text) return false
+  if (text.split(' ').length < MIN_WORDS) return false
+  if (FILLER.test(text) || CALL_TO_ACTION.test(text)) return false
+  return !HOURS_LIKE.test(text) && (text.match(TIME)?.length ?? 0) < 2
+}
+
+/** Cut at a sentence, or failing that a word, within what a search result shows. */
+const clip = (body: string): string => {
+  if (body.length <= MAX_DESCRIPTION) return body
+  const clipped = body.slice(0, MAX_DESCRIPTION + 1)
+  const sentence = /^.{40,}[.!?](?=\s)/.exec(clipped)?.[0]
+  return sentence ?? `${clipped.slice(0, clipped.lastIndexOf(' ', MAX_DESCRIPTION - 1)).replace(/[\s,;:-]+$/, '')}…`
+}
+
+/** The home page's own words about itself: its meta description, else the hero's subheading, else the first prose section. */
+const openingText = (pages: SiteSchema['pages'] = []): string | undefined => {
+  const home = pages[0]
+  if (!home) return undefined
+  const meta = tidy(home.metaDescription ?? '')
+  if (usable(meta)) return clip(meta)
+  const subheading = home.blocks.flatMap((b) => (b.type === 'hero' ? [tidy(b.subheading ?? '')] : [])).find(usable)
+  if (subheading) return clip(subheading)
+  const prose = home.blocks.flatMap((b) => (b.type === 'text_section' ? [tidy(b.body)] : [])).find(usable)
+  return prose ? clip(prose) : undefined
+}
+
 /**
  * The root layout's `metadata` export: title, description and the Open Graph / Twitter tags that
  * make shared links show a title, summary and photo instead of a bare URL.
  */
-export const generateMetadataExport = (schema: Pick<SiteSchema, 'siteName' | 'tagline' | 'rootUrl' | 'heroImageUrl' | 'logoUrl'>): string => {
+export const generateMetadataExport = (schema: Pick<SiteSchema, 'siteName' | 'tagline' | 'rootUrl' | 'heroImageUrl' | 'logoUrl'> & Partial<Pick<SiteSchema, 'pages'>>): string => {
   const { siteName, tagline, rootUrl } = schema
-  const description = tagline?.trim() || siteName
-  const image = absoluteUrl(schema.heroImageUrl) ?? absoluteUrl(schema.logoUrl)
+  const description = tagline?.trim() || openingText(schema.pages) || siteName
+  const image = absoluteUrl(schema.heroImageUrl) ?? absoluteUrl(schema.logoUrl && !isSvg(schema.logoUrl) ? schema.logoUrl : undefined)
   const images = image ? `\n    images: [{ url: ${JSON.stringify(image)}, alt: ${JSON.stringify(siteName)} }],` : ''
   return `export const metadata: Metadata = {
   metadataBase: new URL(${JSON.stringify(siteOrigin(rootUrl))}),
@@ -104,14 +152,47 @@ const fetchLogoDataUrl = async (logoUrl: string): Promise<string> => {
   return `data:${type};base64,${bytes.toString('base64')}`
 }
 
+const LOGO_TYPES: Readonly<Record<string, string>> = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+}
+
+/** Where a replacement logo file is served from on the new site. Throws for a file that isn't a web image. */
+export const localLogoUrl = (logoFile: string): string => {
+  const extension = extname(logoFile).toLowerCase()
+  if (!LOGO_TYPES[extension]) throw new Error(`${logoFile} is not a logo image (use ${Object.keys(LOGO_TYPES).join(', ')})`)
+  return `/logo${extension}`
+}
+
+/** Puts a replacement logo file in the new site's public folder. */
+export const installLogo = async (outDir: string, logoFile: string): Promise<void> => {
+  const publicDir = join(outDir, 'public')
+  await mkdir(publicDir, { recursive: true })
+  await copyFile(logoFile, join(publicDir, localLogoUrl(logoFile)))
+}
+
+const readLogoDataUrl = async (logoFile: string): Promise<string> => {
+  const bytes = await readFile(logoFile)
+  if (bytes.length > MAX_ICON_LOGO_BYTES) throw new Error(`${Math.round(bytes.length / 1000)} KB is too large`)
+  return `data:${LOGO_TYPES[extname(logoFile).toLowerCase()] ?? 'image/png'};base64,${bytes.toString('base64')}`
+}
+
 /**
- * The favicon for src/app/icon.svg: always the logo the header shows. Only a site with no logo, or
- * one whose file can't be used, gets the monogram.
+ * The favicon for src/app/icon.svg: always the logo the header shows, from `logoFile` when the site
+ * was given a replacement. Only a site with no logo, or one whose file can't be used, gets the monogram.
  */
-export const generateFavicon = async ({ siteName, logoUrl }: Pick<SiteSchema, 'siteName' | 'logoUrl'>, palette: Pick<Palette, 'primary' | 'primaryForeground'>): Promise<string> => {
+export const generateFavicon = async (
+  { siteName, logoUrl }: Pick<SiteSchema, 'siteName' | 'logoUrl'>,
+  palette: Pick<Palette, 'primary' | 'primaryForeground'>,
+  logoFile?: string
+): Promise<string> => {
   if (!logoUrl) return generateIconSvg(siteName, palette)
   try {
-    return wrapAsIcon(await fetchLogoDataUrl(logoUrl))
+    return wrapAsIcon(await (logoFile ? readLogoDataUrl(logoFile) : fetchLogoDataUrl(logoUrl)))
   } catch (err) {
     process.stderr.write(`  Couldn't use the logo as the favicon (${err instanceof Error ? err.message : String(err)}); using the business initial\n`)
     return generateIconSvg(siteName, palette)

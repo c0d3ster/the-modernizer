@@ -1,5 +1,5 @@
 import { decodeEntities, htmlToText, imageKey } from '@modernizer/schema'
-import type { SiteSchema } from '@modernizer/schema'
+import type { NavItem, PageSchema, SiteSchema } from '@modernizer/schema'
 import ts from 'typescript'
 
 const stringsOf = (value: unknown): string[] => {
@@ -70,16 +70,20 @@ const contactNumbers = (schema: SiteSchema): string[] => [
   ...schema.pages.flatMap((page) => page.blocks.map((block) => (block.type === 'contact_info' ? block.phone : undefined))),
 ].flatMap((number) => (number ? [phoneKey(number)] : [])).filter((key) => key.length >= MIN_PHONE_DIGITS)
 
+const navLabels = (items: readonly NavItem[]): string[] => items.flatMap(({ label, children }) => [label, ...navLabels(children ?? [])])
+
 /** Everything the original site says, in a form generated text can be checked against. */
 export const siteFacts = (schema: SiteSchema): SiteFacts => {
-  const raw = stringsOf([schema.siteName, schema.tagline, schema.footer, schema.pages.map(({ title, metaDescription, blocks }) => ({ title, metaDescription, blocks }))])
+  // The navbar must show every nav label, and alt text is part of the site's own words
+  const raw = stringsOf([schema.siteName, schema.tagline, navLabels(schema.nav), schema.footer, schema.footer?.license && 'licensed', (schema.images ?? []).map((i) => [i.description, i.alt]), schema.pages.map(({ title, metaDescription, blocks }) => ({ title, metaDescription, blocks }))])
   const strings = raw.map((s) => (s.includes('<') ? htmlToText(s) : s))
   return {
     text: ` ${strings.map(normalize).join(' ')} `,
     // From the raw strings, so a tel: link's number counts even when its link text is "Call sales"
     phones: new Set([...raw.flatMap(phonesIn), ...strings.flatMap(phonesIn), ...contactNumbers(schema)]),
     shortNumbers: new Set([...raw.flatMap(shortNumbersIn), ...strings.flatMap(shortNumbersIn)]),
-    graphics: (schema.images ?? []).filter((i) => i.isGraphic).map((i) => imageKey(i.url)),
+    // The logo is placed on purpose, usually in a round or padded frame, so it is never reported as cropped
+    graphics: (schema.images ?? []).filter((i) => i.isGraphic && !(schema.logoUrl && imageKey(i.url) === imageKey(schema.logoUrl))).map((i) => imageKey(i.url)),
   }
 }
 
@@ -204,13 +208,24 @@ const literalsIn = (node: ts.Node): string[] => {
   return found
 }
 
+// Tailwind padding utilities, with any variant prefix ("md:p-2", "px-3"); p-0 is none
+const PADDING = /^(?:[\w-]+:)*-?p[xytrblse]?-(?:[1-9]|0\.|\[|px$)/
+
+/** object-cover crops. rounded-full clips the corners, unless object-contain with padding keeps the whole image inside the circle. */
+const cropsImage = (elementText: string): boolean => {
+  const classes = elementText.split(/[\s"'`{}(),]+/)
+  if (classes.includes('object-cover')) return true
+  if (!classes.includes('rounded-full')) return false
+  return !(classes.includes('object-contain') && classes.some((token) => PADDING.test(token)))
+}
+
 /** Graphics placed with object-cover, which cuts their text off ("TACEY PLUMBING L"). */
 const croppedGraphics = (path: string, content: string, graphics: readonly string[]): string[] => {
   const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
   const cropped = new Set<string>()
   const visit = (node: ts.Node): void => {
     if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
-      if (/\bobject-cover\b/.test(node.getText(source))) {
+      if (cropsImage(node.getText(source))) {
         const shown = new Set(literalsIn(node).flatMap((text) => text.split(/[\s,]+/)).map(imageKey))
         graphics.filter((url) => shown.has(url)).forEach((url) => cropped.add(url))
       }
@@ -220,6 +235,136 @@ const croppedGraphics = (path: string, content: string, graphics: readonly strin
   visit(source)
   return [...cropped]
 }
+
+// Claims with legal or safety weight, and the words on the original site that back each one up
+const CLAIMS: readonly { said: RegExp; backedBy: RegExp; label: string }[] = [
+  // "All insurance companies" is about claims, not about the business being insured
+  { said: /\binsured\b/, backedBy: /\binsured\b|\bliability insurance\b|\binsurance coverage\b/, label: 'insured' },
+  { said: /\bbonded\b/, backedBy: /\bbonded\b|\b(?:surety|fidelity|license) bond\b/, label: 'bonded' },
+  // A license number the site gives counts ('licensed' is added to the facts for footer.license)
+  { said: /\blicensed\b/, backedBy: /\blicensed\b|\blicen[sc]e (?:number|no|nr|\d)|\blicensure\b/, label: 'licensed' },
+  // Not "certificate": a gift certificate certifies nothing
+  { said: /\bcertified\b/, backedBy: /\bcertified\b|\bcertifications?\b/, label: 'certified' },
+  { said: /\baward winning\b/, backedBy: /\baward winning\b|\bawards\b|\ban award\b|\bvoted best\b|\bbest of\b|\bwinner of\b/, label: 'award-winning' },
+  { said: /\bguaranteed?\b/, backedBy: /\bguarant(?:ee|eed|ees|y|ies)\b/, label: 'a guarantee' },
+  { said: /\bwarrant(?:y|ies)\b/, backedBy: /\bwarrant(?:y|ies)\b/, label: 'a warranty' },
+  { said: /\b24 7\b|\b24 hours?\b/, backedBy: /\b24 7\b|\b24 ?hours?\b|\b24hr/, label: '24-hour service' },
+  // A bare "in an emergency, call 911" doesn't make the business an emergency service
+  { said: /\bemergency (?:service|plumb|repair|call|response)/, backedBy: /\bemergency (?:services?|plumb|repairs?|response|work|dispatch|assistance|support|help)|\b(?:24 7|24 hours?) emergenc/, label: 'emergency service' },
+  { said: /\bup ?front pric/, backedBy: /\bup ?front\b|\btransparent pric/, label: 'upfront pricing' },
+  { said: /\bsame day\b/, backedBy: /\bsame day\b/, label: 'same-day service' },
+  { said: /\bfinancing\b/, backedBy: /\bfinanc/, label: 'financing' },
+]
+
+// Attributes and properties that hold addresses and styling, never words a visitor reads
+const NON_VISIBLE_NAME = /^(src|href|classname|class|srcset)$/i
+// A scheme, a path, an anchor or a file name with no spaces: an address, not a claim
+const URL_LIKE = /^(?:[a-z][a-z\d+.-]*:\S+|[/#]\S*|\.\.?\/\S*|\S+\.(?:jpe?g|png|gif|webp|avif|svg|ico|pdf|css|m?js|json)(?:[?#]\S*)?)$/i
+
+const visibleText = (path: string, content: string): string => {
+  const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+  const found: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return
+    if (ts.isJsxAttribute(node) && NON_VISIBLE_NAME.test(node.name.getText(source))) return
+    if (ts.isPropertyAssignment(node) && NON_VISIBLE_NAME.test(nameText(node.name) ?? '')) return
+    if (ts.isJsxText(node)) found.push(node.text)
+    // Fixed text of a template counts too: `Licensed and insured in ${city}`
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      if (!URL_LIKE.test(node.text.trim())) found.push(node.text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return normalize(found.join(' '))
+}
+
+const inventedClaims = (path: string, content: string, facts: SiteFacts): string[] => {
+  const text = visibleText(path, content)
+  return CLAIMS.filter(({ said, backedBy }) => said.test(text) && !backedBy.test(facts.text)).map(({ label }) => label)
+}
+
+// Scheme-less, so http and https compare equal; resize parameters are dropped by imageKey
+const urlKey = (url: string): string => imageKey(decodeEntities(url.trim())).replace(/^https?:/, '')
+const pathOf = (key: string): string => key.replace(/^\/\/[^/]+/, '')
+// From the last slash on ("/a.jpg", "/image.php?id=3"), the part a page may write after a base constant
+const tailOf = (key: string): string => key.slice(key.split('?')[0]?.lastIndexOf('/') ?? 0)
+
+interface PageUrls {
+  /** Whole URLs, file names and addresses from plain string literals */
+  literals: Set<string>
+  /** Fixed text of templates with substitutions: `${BASE}/job1.jpg` leaves "/job1.jpg" */
+  pieces: Set<string>
+}
+
+const urlsIn = (path: string, content: string): PageUrls => {
+  const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+  const urls: PageUrls = { literals: new Set(), pieces: new Set() }
+  // A srcset or a list of files holds several addresses in one string
+  const tokens = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) tokens(node.text).forEach((t) => urls.literals.add(urlKey(t)))
+    if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) tokens(node.text).forEach((t) => urls.pieces.add(urlKey(t)))
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return urls
+}
+
+const showsPhoto = (urls: PageUrls, url: string): boolean => {
+  const key = urlKey(url)
+  const tail = tailOf(key)
+  if (urls.literals.has(key)) return true
+  // The same file written as a path on the site, or as a bare file name
+  if (urls.literals.has(pathOf(key)) && pathOf(key).startsWith('/')) return true
+  if (tail !== '/' && urls.literals.has(tail.slice(1))) return true
+  return tail !== '/' && [...urls.pieces].some((piece) => piece.endsWith(tail))
+}
+
+/** Photos of the page's galleries that the generated page left out. */
+export const galleryErrors = (files: readonly { path: string; content: string }[], page: PageSchema): string[] => {
+  const photos = page.blocks.flatMap((b) => (b.type === 'image_gallery' ? b.images.map((i) => i.url) : []))
+  return files
+    .filter(({ path }) => path.endsWith('page.tsx'))
+    .flatMap(({ path, content }) => {
+      const urls = urlsIn(path, content)
+      const missing = photos.filter((url) => !showsPhoto(urls, url))
+      return missing.length ? [`${path}: the gallery leaves out ${missing.length} of ${photos.length} photos. Add: ${missing.join(', ')}`] : []
+    })
+}
+
+// A button that names an action, and the words in a page's path that show it can happen there
+const ACTION_LABEL = /^(?:schedule|book|reserve|request|get an? (?:free )?(?:quote|estimate))\b/
+const ACTION_PATH = /schedul|book|reserv|request|quote|estimate|appointment|contact|consult|order/i
+const FILE_PATH = /\.[a-z\d]{2,5}$/i
+
+/**
+ * Links that don't do what they say: to a page this site doesn't have, or a "Schedule service" button
+ * that only opens the services list.
+ */
+export const linkErrors = (files: readonly { path: string; content: string }[], routes: ReadonlySet<string>): string[] =>
+  files
+    .filter(({ path }) => path.endsWith('.tsx'))
+    .flatMap(({ path, content }) => {
+      const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+      const errors: string[] = []
+      const visit = (node: ts.Node): void => {
+        if (ts.isJsxElement(node)) {
+          const href = node.openingElement.attributes.properties.flatMap((p) =>
+            ts.isJsxAttribute(p) && p.name.getText(source) === 'href' && p.initializer && ts.isStringLiteral(p.initializer) ? [p.initializer.text] : []
+          )[0]
+          if (href?.startsWith('/') && !href.startsWith('//')) {
+            const route = href.split(/[?#]/)[0]?.replace(/\/$/, '') || '/'
+            const label = jsxText(node, source).replace(/\s+/g, ' ').trim()
+            if (!routes.has(route) && !FILE_PATH.test(route)) errors.push(`${path}: "${label}" links to ${href}, which is not a page on this site`)
+            else if (ACTION_LABEL.test(normalize(label)) && !ACTION_PATH.test(href)) errors.push(`${path}: "${label}" links to ${href}, where a visitor can't do that. Use the site's main action or leave the button out`)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+      return errors
+    })
 
 /** Inner pages that don't open with the shared title band, so one page's header never looks different from the rest. */
 export const headerErrors = (files: readonly { path: string; content: string }[]): string[] =>
@@ -233,8 +378,8 @@ export const headerErrors = (files: readonly { path: string; content: string }[]
 
 /**
  * Invented facts that would embarrass a client: customer quotes the site never had, phone numbers
- * that aren't the business's, and call buttons with no number; plus graphics cropped by their frame. One line each, worded so it can be
- * handed straight back to the model.
+ * that aren't the business's, claims like "insured" it never made, and call buttons with no number;
+ * plus graphics cropped by their frame. One line each, worded so it can be handed straight back to the model.
  */
 export const contentErrors = (files: readonly { path: string; content: string }[], facts: SiteFacts): string[] =>
   files
@@ -244,7 +389,8 @@ export const contentErrors = (files: readonly { path: string; content: string }[
         if (empty) return [`${path}: a "tel:" link has no number. Use the site's real phone number, or leave the call button out`]
         return hasPhone(facts, number) ? [] : [`${path}: the phone number ${number.trim()} is not on the original site`]
       }),
-      ...croppedGraphics(path, content, facts.graphics).map((url) => `${path}: ${url} is a graphic and object-cover crops it. Show all of it with object-contain and its own proportions`),
+      ...inventedClaims(path, content, facts).map((claim) => `${path}: the original site never says the business is or offers "${claim}". Remove that claim`),
+      ...croppedGraphics(path, content, facts.graphics).map((url) => `${path}: ${url} is a graphic and object-cover or rounded-full crops it. Show all of it with object-contain and its own proportions`),
       ...quotesIn(path, content)
         .filter((quote) => !isFromSite(quote, facts))
         .map((quote) => `${path}: this quote is not on the original site, word for word: "${quote.slice(0, 120)}". Copy real quotes exactly, or leave the section out`),

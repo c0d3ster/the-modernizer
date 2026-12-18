@@ -34,6 +34,7 @@ export type {
   SiteImageKind,
   SiteGeneratorPreferences,
   SiteSchema,
+  SkippedItem,
 } from './site.js'
 
 export type { FetchMethod, CrawlResult, CrawlOptions } from './crawl.js'
@@ -64,6 +65,7 @@ export {
   siteImageSchema,
   siteGeneratorPreferencesSchema,
   siteSchemaSchema,
+  skippedItemSchema,
 } from './validation.js'
 
 export {

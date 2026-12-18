@@ -25,10 +25,17 @@ export interface CopiedFile {
 
 const rewriteCnImport = (source: string): string => source.replace(/from '\.\.\/lib\/cn'/g, "from '@/lib/utils'").replace(/from '\.\/Eyebrow'/g, "from './eyebrow'")
 
-// Some business types set every heading in capitals; the shared title band has to match
-const withHeadingCase = (source: string, uppercase: boolean): string => (uppercase ? source.replace('<h1 className="font-heading ', '<h1 className="font-heading uppercase ') : source)
+// Capitals and weight are decided per site; the shared title band has to match the other headings
+const withHeadingStyle = (source: string, headingClasses: string): string =>
+  headingClasses ? source.replace('<h1 className="font-heading ', `<h1 className="font-heading ${headingClasses} `) : source
 
-export const copyDeterministicComponents = async ({ uppercaseHeadings = false }: { uppercaseHeadings?: boolean } = {}): Promise<CopiedFile[]> => {
+/** The capitals and weight classes of the section headings, from the design system spec. */
+export const headingClassesOf = (designSystemSpec: string): string => {
+  const classes = /^- Section heading:(.*)$/m.exec(designSystemSpec)?.[1]?.match(/(?<![\w:-])(?:uppercase|font-(?:medium|semibold|bold|extrabold|black))(?![\w-])/g) ?? []
+  return [...new Set(classes)].join(' ')
+}
+
+export const copyDeterministicComponents = async ({ headingClasses = '' }: { headingClasses?: string } = {}): Promise<CopiedFile[]> => {
   const shadcnFiles = await Promise.all(
     SHADCN_FILES.map(async (name) => {
       const raw = await readFile(join(UI_SRC, 'shadcn', name), 'utf8')
@@ -37,7 +44,7 @@ export const copyDeterministicComponents = async ({ uppercaseHeadings = false }:
   )
 
   const siteFiles = await Promise.all(
-    SITE_FILES.map(async ({ from, to }) => ({ path: to, content: withHeadingCase(rewriteCnImport(await readFile(join(UI_SRC, from), 'utf8')), uppercaseHeadings) }))
+    SITE_FILES.map(async ({ from, to }) => ({ path: to, content: withHeadingStyle(rewriteCnImport(await readFile(join(UI_SRC, from), 'utf8')), headingClasses) }))
   )
 
   const cnHelper = await readFile(join(UI_SRC, 'lib/cn.ts'), 'utf8')

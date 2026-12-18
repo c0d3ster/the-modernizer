@@ -57,7 +57,7 @@ You will receive the shared chrome HTML (nav, header, footer) that appears acros
 
 Extract the following:
 1. siteName — the name of the business or organization
-2. tagline — a short tagline or slogan if present (optional)
+2. tagline — the business's own slogan if it has one (optional). A call to action ("Contact us for a free estimate", "Call today") is not a slogan: omit it
 3. nav — the complete navigation tree as an array of { label, url, children? } objects. Resolve relative URLs against the root URL.
 4. brandColors — see color candidates below. For background, prefer a soft warm off-white (e.g. #f4f1ec) over pure #ffffff when the site uses a light page background.
 5. footer — the contact details found in the header or footer: address, email, the main phone (the office or general line), otherPhones for every further number with its label, hours (every day and time listed, as one line), and license (a contractor or business license number, as written)

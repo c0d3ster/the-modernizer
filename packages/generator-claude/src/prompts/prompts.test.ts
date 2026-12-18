@@ -204,3 +204,39 @@ describe('home and menu page rules', () => {
     expect(buildShellPrompt(schema).task).toContain('linked to https://www.opentable.com/r/antica')
   })
 })
+
+describe('the logo in the home hero', () => {
+  const withHero = (shows: string): SiteSchema =>
+    site({
+      siteName: 'Stacey Plumbing LLC',
+      logoUrl: 'https://example.com/logo.png',
+      heroImageUrl: 'https://example.com/van.jpg?w=2048',
+      images: [
+        { url: 'https://example.com/logo.png', kind: 'logo', pageUrl: 'https://example.com/', order: 0 },
+        { url: 'https://example.com/van.jpg?w=1024', kind: 'photo', description: shows, pageUrl: 'https://example.com/', order: 1 },
+      ],
+    })
+
+  it('features an emblem beside a plain photo', () => {
+    const { cached } = buildShellPrompt(withHero('Two workers digging a trench in a yard'))
+    expect(cached).toContain('feature it large in the home hero')
+    expect(cached).toContain('(shows: Two workers digging a trench in a yard)')
+  })
+
+  it('leaves it to the header when the photo already shows the name', () => {
+    for (const shows of ['White work van lettered with Stacey Plumbing branding', 'Truck door reading Stacey Plumbing']) {
+      const { cached } = buildShellPrompt(withHero(shows))
+      expect(cached).not.toContain('feature it large in the home hero')
+      expect(cached).toContain('already shows the business\'s name or logo')
+      expect(cached).toContain('solid light badge')
+    }
+  })
+})
+
+describe('text over the hero photo', () => {
+  it('asks for a scrim strongest behind the words, across on desktop and bottom-up on phones', () => {
+    const { cached } = buildShellPrompt(site({ heroImageUrl: 'https://example.com/van.jpg' }))
+    expect(cached).toContain('lg:bg-gradient-to-r lg:from-black/90')
+    expect(cached).toContain('bg-gradient-to-t from-black/90')
+  })
+})

@@ -9,24 +9,27 @@ import {
   generateGlobalsCss,
   collectImageHostnames,
   generateFavicon,
+  installLogo,
   resolvePalette,
+  skippedReport,
 } from '@modernizer/generator-config'
-import { copyDeterministicComponents } from './component-copier.js'
-import { contentErrors, headerErrors, siteFacts } from './content-check.js'
-import { callClaudeForFiles, costForUsage, getUsageTotals, resetUsageTotals, type GeneratedFile } from './llm-client.js'
+import { copyDeterministicComponents, headingClassesOf } from './component-copier.js'
+import { contentErrors, galleryErrors, headerErrors, linkErrors, siteFacts } from './content-check.js'
+import { callClaudeForFiles, costForUsage, getUnresolvedProblems, getUsageTotals, resetUsageTotals, type GeneratedFile } from './llm-client.js'
 import { mapWithConcurrency } from './concurrency.js'
 import { buildShellPrompt } from './prompts/shell-prompt.js'
 import { buildPagePrompt } from './prompts/page-prompt.js'
 import { fillMissingHeroImages } from './hero-image.js'
-import { isHomePage } from './route-utils.js'
+import { isHomePage, urlToRoutePath } from './route-utils.js'
 import { addSiteCredit, footerErrors } from './site-credit.js'
 import { extractDesignSystemSpec } from './design-system.js'
 import { profileFor, verticalOf } from '@modernizer/design-guide'
 import { demoteMainLandmark, generateClaudeLayout } from './layout.js'
 
 const PAGE_CONCURRENCY = 4
+const SKIPPED_REPORT = 'docs/skipped.md'
 
-export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string, verbose = false): Promise<void> => {
+export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string, verbose = false, logoFile?: string): Promise<void> => {
   resetUsageTotals()
   const startTime = Date.now()
 
@@ -42,10 +45,10 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   // design system (spacing/card/heading/button conventions — see design-system.ts) that every
   // page call below needs, and it warms its own cache_control entry before anything else fires.
   const facts = siteFacts(schema)
-  const callOptions = { verbose, check: (files: readonly GeneratedFile[]): string[] => contentErrors(files, facts) }
+  const routes = new Set(['/', ...schema.pages.map((p) => urlToRoutePath(p.url, schema.rootUrl))])
   const shellResult = await callClaudeForFiles(buildShellPrompt(schema), 'shell', {
     verbose,
-    check: (files) => [...contentErrors(files, facts), ...footerErrors(files)],
+    check: (files) => [...contentErrors(files, facts), ...linkErrors(files, routes), ...footerErrors(files, schema.footer?.socialLinks)],
   })
   const { spec: designSystemSpec, files: shellFiles, validationError } = extractDesignSystemSpec(shellResult)
 
@@ -66,12 +69,15 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   const [firstPage, ...restPages] = schema.pages
   let pageFiles: GeneratedFile[] = []
   if (firstPage) {
-    const firstPageFiles = await callClaudeForFiles(buildPagePrompt(schema, firstPage, designSystemSpec), firstPage.title, callOptions)
+    const firstPageFiles = await callClaudeForFiles(buildPagePrompt(schema, firstPage, designSystemSpec), firstPage.title, {
+      verbose,
+      check: (files) => [...contentErrors(files, facts), ...linkErrors(files, routes), ...galleryErrors(files, firstPage), ...(isHomePage(schema, firstPage) ? [] : headerErrors(files))],
+    })
     const restPageFiles = (
       await mapWithConcurrency(restPages, PAGE_CONCURRENCY, (page) =>
         callClaudeForFiles(buildPagePrompt(schema, page, designSystemSpec), page.title, {
           verbose,
-          check: (files) => [...contentErrors(files, facts), ...(isHomePage(schema, page) ? [] : headerErrors(files))],
+          check: (files) => [...contentErrors(files, facts), ...linkErrors(files, routes), ...galleryErrors(files, page), ...(isHomePage(schema, page) ? [] : headerErrors(files))],
         })
       )
     ).flat()
@@ -81,8 +87,9 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
   // The layout supplies the one <main> landmark, so pages don't add their own
   const claudeFiles: GeneratedFile[] = [...addSiteCredit(shellFiles), ...pageFiles.map((f) => (f.path.endsWith('page.tsx') ? { ...f, content: demoteMainLandmark(f.content) } : f))]
   const theme = profileFor(verticalOf(schema)).theme
+  const unresolved = getUnresolvedProblems()
 
-  const deterministicComponents = await copyDeterministicComponents({ uppercaseHeadings: /^- Section heading:.*\buppercase\b/m.test(designSystemSpec) })
+  const deterministicComponents = await copyDeterministicComponents({ headingClasses: headingClassesOf(designSystemSpec) })
   const deterministicFiles: GeneratedFile[] = [
     { path: 'package.json', content: generatePackageJson(schema) },
     { path: 'next.config.ts', content: generateNextConfig(collectImageHostnames(schema)) },
@@ -91,12 +98,13 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
     { path: 'src/app/globals.css', content: generateGlobalsCss(schema.brandColors, theme) },
     { path: 'src/app/layout.tsx', content: generateClaudeLayout(schema) },
     // Next.js links src/app/icon.svg itself; without one browsers 404 on /favicon.ico
-    { path: 'src/app/icon.svg', content: await generateFavicon(schema, resolvePalette(schema.brandColors, theme)) },
+    { path: 'src/app/icon.svg', content: await generateFavicon(schema, resolvePalette(schema.brandColors, theme), logoFile) },
     ...deterministicComponents,
     // docs/ is where every human-facing artifact of the modernization effort lands (design
     // system today; the modernization report will join it once that exists) — not under src/
     // since none of it is app code.
     ...(designSystemSpec ? [{ path: 'docs/design-system.md', content: designSystemSpec }] : []),
+    { path: SKIPPED_REPORT, content: skippedReport(schema.skipped, unresolved) },
   ]
   const deterministicPaths = new Set(deterministicFiles.map((f) => f.path))
   const allFiles = [...deterministicFiles, ...claudeFiles.filter((f) => !deterministicPaths.has(f.path))]
@@ -108,6 +116,8 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
       await writeFile(fullPath, content)
     })
   )
+
+  if (logoFile) await installLogo(outDir, logoFile)
 
   const elapsedSeconds = (Date.now() - startTime) / 1000
   const usage = getUsageTotals()
@@ -122,4 +132,5 @@ export const generateWithClaude = async (siteSchema: SiteSchema, outDir: string,
         : '\n')
   )
   process.stdout.write(`  Cost: $${cost.toFixed(4)}\n`)
+  if (unresolved.length) process.stdout.write(`  ${unresolved.length} problem(s) the generator could not fix: see ${SKIPPED_REPORT}\n`)
 }

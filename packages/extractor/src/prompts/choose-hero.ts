@@ -13,7 +13,7 @@ export const chooseHeroPrompt = (candidates: readonly SiteImage[], siteName: str
     type: 'text',
     text: `These photos come from the current website of ${siteName}. Pick the one that works best as the full-width background of the home page hero, behind a white headline.
 
-A good hero photo shows the business itself: the place, the team at work, the food, the finished work. It has no large text of its own (signs, flyers, menus and logos fight with the headline), is not a close-up portrait cropped at the face, and still reads when cropped wide. If none of them would work, answer null.
+A good hero photo shows the business itself and looks good: the place, the team at work, the business's own branded van, truck or storefront, the food, the finished work. Lettering on the business's own vehicle or building is fine, since it shows who they are; what fights with the headline is a photo that is mostly text, such as a sign, flyer, menu or logo by itself. Prefer a clean, tidy shot over a mess of dirt, debris or a half-done job. It is not a close-up portrait cropped at the face, and it still reads when cropped wide. If none of them would work, answer null.
 
 Call choose_hero_photo with the photo number.`,
   },
