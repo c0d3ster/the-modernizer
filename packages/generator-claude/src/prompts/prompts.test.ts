@@ -248,7 +248,17 @@ describe('image sizes in the prompt', () => {
       site({}).pages[0]!,
       ''
     )
-    expect(task).toContain('https://example.com/mascot.jpg [683x1024]')
+    expect(task).toContain('https://example.com/mascot.jpg [shape 0.7:1, file size unknown]')
+  })
+
+  it('lists a size only when it is the file\'s own', () => {
+    const { task } = buildPagePrompt(
+      site({ images: [{ url: 'https://example.com/banner-2048x600.png', kind: 'photo', width: 300, height: 88, isGraphic: true, pageUrl: 'https://example.com/', order: 1 }] }),
+      site({}).pages[0]!,
+      ''
+    )
+    expect(task).toContain('https://example.com/banner-2048x600.png [2048x601]')
+    expect(task).not.toContain('[300x88]')
   })
 
   it('has a graphic beside text grow to the height of that text, capped at its own width', () => {
