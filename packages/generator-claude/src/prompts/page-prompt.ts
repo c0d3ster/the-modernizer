@@ -101,7 +101,7 @@ ${menu ? `- ${isHome ? HOME_MENU_RULE : MENU_PAGE_RULE}\n${formatCategoryLinks(m
 - Put every label above a heading in the provided \`<Eyebrow>\`, never a Badge or your own styled text. Eyebrows name the section ("About us", "Visit us"), never the business name, and never repeat words of the heading under them ("Photos" over "Gallery", not "Gallery" over "Gallery"); leave the eyebrow out if it would add nothing. Rewrite headings that the old site set in ALL CAPS in normal sentence or title case
 - Photos (never graphics) that are already cut out (circular or transparent PNGs) go in without a card frame, ring or border: crop them to a circle with \`rounded-full\` and a soft shadow instead
 
-- Show every image of an \`image_gallery\` block with its caption, grouped under a heading per project when captions repeat
+- Show every image of an \`image_gallery\` block with its caption, grouped under a heading per project when captions repeat${isHome || !schema.heroImageUrl ? '' : ' (except the home hero photo, which is the home page\'s alone: leave it out of the gallery here)'}
 - A filler item such as "& More!!" is not a card: leave it out of the grid and, if it helps, end the section with one line of text
 - Size a grid to its item count so no card is left alone on the last row: 4 items go 2 by 2 (or 4 across), never 3 plus 1
 - Copy customer quotes word for word with the author given for that quote, and show every quote the content has; never write one yourself, not even as an example; to shorten one, cut whole sentences and mark the cut with an ellipsis

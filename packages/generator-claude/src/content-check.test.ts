@@ -261,3 +261,66 @@ describe('stacked graphics', () => {
     expect(run('grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6')).toEqual([])
   })
 })
+
+describe('review fixes', () => {
+  const withBlocks = (blocks: SiteSchema['pages'][number]['blocks'], extra: Partial<SiteSchema> = {}): SiteSchema => ({ ...schema, ...extra, pages: [{ ...schema.pages[0]!, blocks }] })
+  const claims = (content: string, facts: SiteSchema = schema): string[] => contentErrors([{ path: 'page.tsx', content }], siteFacts(facts))
+  const galleryOf = (...urls: string[]) => ({ ...schema.pages[0]!, blocks: [{ type: 'image_gallery' as const, images: urls.map((url) => ({ url })) }] })
+  const wix = 'https://static.wixstatic.com/media/a~mv2.jpg/v1/fill/w_600,h_400,al_c,q_80/a~mv2.jpg'
+
+  it('keeps a URL with commas whole', () => {
+    expect(galleryErrors([{ path: 'src/app/g/page.tsx', content: `const a = <Image src="${wix}" />` }], galleryOf(wix))).toEqual([])
+  })
+
+  it('treats a thumbnail and its original as one photo', () => {
+    expect(galleryErrors([{ path: 'src/app/g/page.tsx', content: 'const a = <Image src="https://plumber.test/up/job.jpg" />' }], galleryOf('https://plumber.test/up/job-300x200.jpg'))).toEqual([])
+    expect(galleryErrors([{ path: 'src/app/g/page.tsx', content: 'const a = <Image src="https://plumber.test/up/job-2.jpg" />' }], galleryOf('https://plumber.test/up/job.jpg'))).toHaveLength(1)
+    expect(galleryErrors([{ path: 'src/app/g/page.tsx', content: 'const a = <Image src="https://static.wixstatic.com/media/a~mv2.jpg" />' }], galleryOf(wix))).toEqual([])
+  })
+
+  it('does not ask an inner page to repeat the home hero', () => {
+    const page = galleryOf('https://plumber.test/hero.jpg', 'https://plumber.test/b.jpg')
+    const file = [{ path: 'src/app/g/page.tsx', content: 'const a = <Image src="https://plumber.test/b.jpg" />' }]
+    expect(galleryErrors(file, page)).toHaveLength(1)
+    expect(galleryErrors(file, page, ['https://plumber.test/hero.jpg'])).toEqual([])
+  })
+
+  it('accepts the main action and nav labels on any path, but not other actions', () => {
+    const run = (link: string, allowed = {}): string[] => linkErrors([{ path: 'Navbar.tsx', content: `const a = ${link}` }], new Set(['/', '/case-review', '/classes']), allowed)
+    const main = { mainAction: { text: 'Request a consultation', url: '/case-review' } }
+    expect(run('<Link href="/case-review">Request a consultation</Link>')).toHaveLength(1)
+    expect(run('<Link href="/case-review">Request a consultation</Link>', main)).toEqual([])
+    expect(run('<Link href="/classes">Schedule</Link>')).toHaveLength(1)
+    expect(run('<Link href="/classes">Schedule</Link>', { nav: [{ label: 'Schedule', url: '/classes' }] })).toEqual([])
+    expect(run('<Link href="/classes">Book a class</Link>', { nav: [{ label: 'Schedule', url: '/classes' }] })).toHaveLength(1)
+  })
+
+  it('does not call "emergency, call 911" an emergency service, but still catches an invented one', () => {
+    const text = 'const a = <p>If this is an emergency, call 911.</p>'
+    expect(claims(text)).toEqual([])
+    expect(claims('const a = <p>We offer emergency service</p>')).toHaveLength(1)
+    expect(claims('const a = <p>We take emergency calls</p>')).toHaveLength(1)
+    expect(claims('const a = <p>We take emergency calls</p>', withBlocks([{ type: 'generic_section', rawHtml: '<p>Emergency calls answered</p>' }]))).toEqual([])
+    expect(claims('const a = <p>We take emergency calls</p>', withBlocks([{ type: 'generic_section', rawHtml: '<p>In an emergency call 911</p>' }]))).toHaveLength(1)
+  })
+
+  it('reads "24-Hr." and "Lic. #" as backing', () => {
+    expect(claims('const a = <p>24-hour towing</p>', withBlocks([{ type: 'generic_section', rawHtml: '<p>24-Hr. Towing</p>' }]))).toEqual([])
+    expect(claims('const a = <p>Licensed and ready</p>', withBlocks([{ type: 'generic_section', rawHtml: '<p>VA Lic. #2705012345</p>' }]))).toEqual([])
+  })
+
+  it('sees object-cover and rounded-full behind a variant prefix', () => {
+    expect(claims('const a = <Image src="https://plumber.test/banner.jpg" className="md:object-cover" />')).toHaveLength(1)
+    expect(claims('const a = <Image src="https://plumber.test/banner.jpg" className="lg:rounded-full" />')).toHaveLength(1)
+  })
+
+  it('does not call a gallery of graphics a stack', () => {
+    const graphics: SiteSchema = {
+      ...schema,
+      images: [...(schema.images ?? []), { url: 'https://plumber.test/mascot.jpg', kind: 'photo', isGraphic: true, pageUrl: 'https://plumber.test/', order: 1 }],
+      pages: [{ ...schema.pages[0]!, blocks: [{ type: 'image_gallery', images: [{ url: 'https://plumber.test/banner.jpg' }, { url: 'https://plumber.test/mascot.jpg' }] }] }],
+    }
+    const content = 'const a = <div className="grid sm:grid-cols-2">\n  <Image src="https://plumber.test/banner.jpg" alt="" />\n  <Image src="https://plumber.test/mascot.jpg" alt="" />\n</div>'
+    expect(claims(content, graphics)).toEqual([])
+  })
+})

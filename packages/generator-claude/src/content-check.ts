@@ -28,6 +28,8 @@ export interface SiteFacts {
   shortNumbers: ReadonlySet<string>
   /** Files that must be shown whole, resize parameters aside */
   graphics: readonly string[]
+  /** Graphics that sit in an image_gallery block: the page must show them, so a grid of them is no stack */
+  galleryGraphics: readonly string[]
 }
 
 const hasPhone = (facts: SiteFacts, number: string): boolean => {
@@ -84,6 +86,7 @@ export const siteFacts = (schema: SiteSchema): SiteFacts => {
     shortNumbers: new Set([...raw.flatMap(shortNumbersIn), ...strings.flatMap(shortNumbersIn)]),
     // The logo is placed on purpose, usually in a round or padded frame, so it is never reported as cropped
     graphics: (schema.images ?? []).filter((i) => i.isGraphic && !(schema.logoUrl && imageKey(i.url) === imageKey(schema.logoUrl))).map((i) => imageKey(i.url)),
+    galleryGraphics: schema.pages.flatMap((page) => page.blocks.flatMap((block) => (block.type === 'image_gallery' ? block.images.map((i) => imageKey(i.url)) : []))),
   }
 }
 
@@ -198,6 +201,15 @@ const telLinksIn = (path: string, content: string): TelLink[] => {
   return links
 }
 
+/**
+ * The addresses a string literal may hold: the whole literal (a Wix or Cloudinary URL has commas of its own), and
+ * the parts of a srcset or a list of files, split at whitespace or at a comma and whitespace.
+ */
+const urlTokens = (text: string): string[] => {
+  const whole = text.trim()
+  return [...new Set([whole, ...whole.split(/\s+|,\s+/), ...whole.split(/[\s,]+/)])].filter(Boolean)
+}
+
 /** Every string literal under a node, such as the URLs in an image's attributes. */
 const literalsIn = (node: ts.Node): string[] => {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text]
@@ -213,7 +225,8 @@ const PADDING = /^(?:[\w-]+:)*-?p[xytrblse]?-(?:[1-9]|0\.|\[|px$)/
 
 /** object-cover crops. rounded-full clips the corners, unless object-contain with padding keeps the whole image inside the circle. */
 const cropsImage = (elementText: string): boolean => {
-  const classes = elementText.split(/[\s"'`{}(),]+/)
+  // A variant prefix ("md:object-cover") still crops at that size
+  const classes = elementText.split(/[\s"'`{}(),]+/).map((token) => token.replace(/^(?:[\w-]+:)+/, ''))
   if (classes.includes('object-cover')) return true
   if (!classes.includes('rounded-full')) return false
   return !(classes.includes('object-contain') && classes.some((token) => PADDING.test(token)))
@@ -235,7 +248,7 @@ const isBlankText = (node: ts.Node): boolean => ts.isJsxText(node) && node.conta
  * Two graphics sharing one spot (a logo over a mascot, or squeezed side by side into half a
  * section), which reads as a pile and shrinks both: each belongs beside text of its own.
  */
-const stackedGraphics = (path: string, content: string, graphics: readonly string[]): string[][] => {
+const stackedGraphics = (path: string, content: string, graphics: readonly string[], galleryGraphics: readonly string[]): string[][] => {
   const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
   const stacks: string[][] = []
   // An image, or a wrapper that holds nothing but one
@@ -245,8 +258,8 @@ const stackedGraphics = (path: string, content: string, graphics: readonly strin
       return inner.length === 1 && inner[0] ? graphicIn(inner[0]) : undefined
     }
     if (!ts.isJsxSelfClosingElement(node) || !IMAGE_TAGS.has(node.tagName.getText(source))) return undefined
-    const shown = new Set(literalsIn(node).flatMap((text) => text.split(/[\s,]+/)).map(imageKey))
-    return graphics.find((url) => shown.has(url))
+    const shown = new Set(literalsIn(node).flatMap(urlTokens).map(imageKey))
+    return graphics.find((url) => shown.has(url) && !galleryGraphics.includes(url))
   }
   const visit = (node: ts.Node): void => {
     if (ts.isJsxElement(node) && !isGalleryGrid(classesOf(node, source))) {
@@ -266,7 +279,7 @@ const croppedGraphics = (path: string, content: string, graphics: readonly strin
   const visit = (node: ts.Node): void => {
     if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
       if (cropsImage(node.getText(source))) {
-        const shown = new Set(literalsIn(node).flatMap((text) => text.split(/[\s,]+/)).map(imageKey))
+        const shown = new Set(literalsIn(node).flatMap(urlTokens).map(imageKey))
         graphics.filter((url) => shown.has(url)).forEach((url) => cropped.add(url))
       }
     }
@@ -277,20 +290,26 @@ const croppedGraphics = (path: string, content: string, graphics: readonly strin
 }
 
 // Claims with legal or safety weight, and the words on the original site that back each one up
-const CLAIMS: readonly { said: RegExp; backedBy: RegExp; label: string }[] = [
+const CLAIMS: readonly { said: RegExp; backedBy: RegExp; label: string; /** Wording that merely looks like the claim and is dropped before checking */ ignore?: RegExp }[] = [
   // "All insurance companies" is about claims, not about the business being insured
   { said: /\binsured\b/, backedBy: /\binsured\b|\bliability insurance\b|\binsurance coverage\b/, label: 'insured' },
   { said: /\bbonded\b/, backedBy: /\bbonded\b|\b(?:surety|fidelity|license) bond\b/, label: 'bonded' },
   // A license number the site gives counts ('licensed' is added to the facts for footer.license)
-  { said: /\blicensed\b/, backedBy: /\blicensed\b|\blicen[sc]e (?:number|no|nr|\d)|\blicensure\b/, label: 'licensed' },
+  { said: /\blicensed\b/, backedBy: /\blicensed\b|\blicen[sc]e (?:number|no|nr|\d)|\blic (?:no |number )?\d|\blicensure\b/, label: 'licensed' },
   // Not "certificate": a gift certificate certifies nothing
   { said: /\bcertified\b/, backedBy: /\bcertified\b|\bcertifications?\b/, label: 'certified' },
   { said: /\baward winning\b/, backedBy: /\baward winning\b|\bawards\b|\ban award\b|\bvoted best\b|\bbest of\b|\bwinner of\b/, label: 'award-winning' },
   { said: /\bguaranteed?\b/, backedBy: /\bguarant(?:ee|eed|ees|y|ies)\b/, label: 'a guarantee' },
   { said: /\bwarrant(?:y|ies)\b/, backedBy: /\bwarrant(?:y|ies)\b/, label: 'a warranty' },
-  { said: /\b24 7\b|\b24 hours?\b/, backedBy: /\b24 7\b|\b24 ?hours?\b|\b24hr/, label: '24-hour service' },
+  { said: /\b24 7\b|\b24 hours?\b/, backedBy: /\b24 7\b|\b24 ?hours?\b|\b24 ?hrs?\b/, label: '24-hour service' },
   // A bare "in an emergency, call 911" doesn't make the business an emergency service
-  { said: /\bemergency (?:service|plumb|repair|call|response)/, backedBy: /\bemergency (?:services?|plumb|repairs?|response|work|dispatch|assistance|support|help)|\b(?:24 7|24 hours?) emergenc/, label: 'emergency service' },
+  // ...nor does "emergency call 911" (call is the verb there), which the original may say too
+  {
+    said: /\bemergency (?:service|plumb|repair|call|response)/,
+    ignore: /\bemergency calls? (?:911|988)\b/g,
+    backedBy: /\bemergency (?:services?|plumb|repairs?|response|work|dispatch|assistance|support|help)|\bemergency calls?\b(?! (?:911|988))|\b(?:24 7|24 hours?) emergenc/,
+    label: 'emergency service',
+  },
   { said: /\bup ?front pric/, backedBy: /\bup ?front\b|\btransparent pric/, label: 'upfront pricing' },
   { said: /\bsame day\b/, backedBy: /\bsame day\b/, label: 'same-day service' },
   { said: /\bfinancing\b/, backedBy: /\bfinanc/, label: 'financing' },
@@ -321,7 +340,7 @@ const visibleText = (path: string, content: string): string => {
 
 const inventedClaims = (path: string, content: string, facts: SiteFacts): string[] => {
   const text = visibleText(path, content)
-  return CLAIMS.filter(({ said, backedBy }) => said.test(text) && !backedBy.test(facts.text)).map(({ label }) => label)
+  return CLAIMS.filter(({ said, backedBy, ignore }) => said.test(ignore ? text.replace(ignore, ' ') : text) && !backedBy.test(facts.text)).map(({ label }) => label)
 }
 
 // Scheme-less, so http and https compare equal; resize parameters are dropped by imageKey
@@ -340,21 +359,24 @@ interface PageUrls {
 const urlsIn = (path: string, content: string): PageUrls => {
   const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
   const urls: PageUrls = { literals: new Set(), pieces: new Set() }
-  // A srcset or a list of files holds several addresses in one string
-  const tokens = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
   const visit = (node: ts.Node): void => {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) tokens(node.text).forEach((t) => urls.literals.add(urlKey(t)))
-    if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) tokens(node.text).forEach((t) => urls.pieces.add(urlKey(t)))
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) urlTokens(node.text).forEach((t) => urls.literals.add(urlKey(t)))
+    if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) urlTokens(node.text).forEach((t) => urls.pieces.add(urlKey(t)))
     ts.forEachChild(node, visit)
   }
   visit(source)
   return urls
 }
 
+// A thumbnail and its original are one photo: WordPress adds "-300x200" before the extension, Wix a "/v1/fill/..." transform
+const sizeless = (key: string): string => key.replace(/\/v1\/(?:fill|fit|crop|resize)\/.*$/, '').replace(/-\d{2,5}x\d{2,5}(?=\.[a-z\d]{2,5}(?:$|\?))/i, '')
+
 const showsPhoto = (urls: PageUrls, url: string): boolean => {
   const key = urlKey(url)
   const tail = tailOf(key)
   if (urls.literals.has(key)) return true
+  const plain = sizeless(key)
+  if ([...urls.literals].some((literal) => sizeless(literal) === plain)) return true
   // The same file written as a path on the site, or as a bare file name
   if (urls.literals.has(pathOf(key)) && pathOf(key).startsWith('/')) return true
   if (tail !== '/' && urls.literals.has(tail.slice(1))) return true
@@ -362,8 +384,9 @@ const showsPhoto = (urls: PageUrls, url: string): boolean => {
 }
 
 /** Photos of the page's galleries that the generated page left out. */
-export const galleryErrors = (files: readonly { path: string; content: string }[], page: PageSchema): string[] => {
-  const photos = page.blocks.flatMap((b) => (b.type === 'image_gallery' ? b.images.map((i) => i.url) : []))
+export const galleryErrors = (files: readonly { path: string; content: string }[], page: PageSchema, exempt: readonly string[] = []): string[] => {
+  const skipped = new Set(exempt.map(imageKey))
+  const photos = page.blocks.flatMap((b) => (b.type === 'image_gallery' ? b.images.map((i) => i.url) : [])).filter((url) => !skipped.has(imageKey(url)))
   return files
     .filter(({ path }) => path.endsWith('page.tsx'))
     .flatMap(({ path, content }) => {
@@ -378,11 +401,24 @@ const ACTION_LABEL = /^(?:schedule|book|reserve|request|get an? (?:free )?(?:quo
 const ACTION_PATH = /schedul|book|reserv|request|quote|estimate|appointment|contact|consult|order/i
 const FILE_PATH = /\.[a-z\d]{2,5}$/i
 
+export interface AllowedLinks {
+  /** The site's main action: the page picked for it is where that action happens, whatever the path says */
+  mainAction?: { text: string; url: string } | null
+  /** The nav's label and local route pairs: a nav link says what the site's own nav says ("Schedule" to /classes) */
+  nav?: readonly { label: string; url: string }[]
+}
+
+const routeOfHref = (href: string): string => href.split(/[?#]/)[0]?.replace(/\/$/, '') || '/'
+
+/** Every label and URL pair in a nav, children included. */
+export const navLinksOf = (items: readonly NavItem[]): { label: string; url: string }[] =>
+  items.flatMap(({ label, url, children }) => [{ label, url }, ...navLinksOf(children ?? [])])
+
 /**
  * Links that don't do what they say: to a page this site doesn't have, or a "Schedule service" button
  * that only opens the services list.
  */
-export const linkErrors = (files: readonly { path: string; content: string }[], routes: ReadonlySet<string>): string[] =>
+export const linkErrors = (files: readonly { path: string; content: string }[], routes: ReadonlySet<string>, allowed: AllowedLinks = {}): string[] =>
   files
     .filter(({ path }) => path.endsWith('.tsx'))
     .flatMap(({ path, content }) => {
@@ -394,10 +430,11 @@ export const linkErrors = (files: readonly { path: string; content: string }[], 
             ts.isJsxAttribute(p) && p.name.getText(source) === 'href' && p.initializer && ts.isStringLiteral(p.initializer) ? [p.initializer.text] : []
           )[0]
           if (href?.startsWith('/') && !href.startsWith('//')) {
-            const route = href.split(/[?#]/)[0]?.replace(/\/$/, '') || '/'
+            const route = routeOfHref(href)
             const label = jsxText(node, source).replace(/\s+/g, ' ').trim()
+            const approved = (allowed.mainAction && routeOfHref(allowed.mainAction.url) === route) || (allowed.nav ?? []).some((item) => routeOfHref(item.url) === route && normalize(item.label) === normalize(label))
             if (!routes.has(route) && !FILE_PATH.test(route)) errors.push(`${path}: "${label}" links to ${href}, which is not a page on this site`)
-            else if (ACTION_LABEL.test(normalize(label)) && !ACTION_PATH.test(href)) errors.push(`${path}: "${label}" links to ${href}, where a visitor can't do that. Use the site's main action or leave the button out`)
+            else if (!approved && ACTION_LABEL.test(normalize(label)) && !ACTION_PATH.test(href)) errors.push(`${path}: "${label}" links to ${href}, where a visitor can't do that. Use the site's main action or leave the button out`)
           }
         }
         ts.forEachChild(node, visit)
@@ -431,7 +468,7 @@ export const contentErrors = (files: readonly { path: string; content: string }[
       }),
       ...inventedClaims(path, content, facts).map((claim) => `${path}: the original site never says the business is or offers "${claim}". Remove that claim`),
       ...croppedGraphics(path, content, facts.graphics).map((url) => `${path}: ${url} is a graphic and object-cover or rounded-full crops it. Show all of it with object-contain and its own proportions`),
-      ...stackedGraphics(path, content, facts.graphics).map(
+      ...stackedGraphics(path, content, facts.graphics, facts.galleryGraphics).map(
         (urls) => `${path}: ${urls.join(' and ')} share one spot, stacked or squeezed side by side. Keep one here and move the other beside the text of a different section (never into a section by itself), or leave it out`
       ),
       ...quotesIn(path, content)
