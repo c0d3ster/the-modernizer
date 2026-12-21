@@ -94,12 +94,24 @@ const logoFeatureRule = (width: number | undefined, brandedHero: boolean, round:
   return [small && `The logo file is only ${width}px wide: never show it wider than ${width}px anywhere, or it turns blurry.`, hero, round ? ROUND_LOGO_RULE : LOGO_BADGE_RULE].filter(Boolean).join(' ')
 }
 
+// A size only when it is the file's own (see fileWidthOf); the extractor's width and height are often the size the old
+// page displayed it at, which would cap a large banner far below its real resolution. Otherwise only its shape.
+const sizeOf = (image: SiteImage): string => {
+  const { width, height } = image
+  if (!width || !height) return ''
+  const fileWidth = fileWidthOf(image)
+  if (fileWidth) return ` [${fileWidth}x${Math.round((fileWidth * height) / width)}]`
+  return ` [shape ${(width / height).toFixed(1)}:1, file size unknown]`
+}
+
 /** One image as a prompt line: its URL, what it shows, and whether it may be cropped. */
-export const formatPhoto = ({ url, description, alt, isGraphic, width, height }: SiteImage): string =>
-  `- ${url}${width && height ? ` [${width}x${height}]` : ''}${(description ?? alt) ? ` (shows: ${description ?? alt})` : ''}${isGraphic ? ' [GRAPHIC: never crop]' : ''}`
+export const formatPhoto = (image: SiteImage): string => {
+  const { url, description, alt, isGraphic } = image
+  return `- ${url}${sizeOf(image)}${(description ?? alt) ? ` (shows: ${description ?? alt})` : ''}${isGraphic ? ' [GRAPHIC: never crop]' : ''}`
+}
 
 export const GRAPHIC_RULE =
-  'An image marked [GRAPHIC: never crop] is a banner, sign, scan or illustration. Show all of it: give `next/image` a `width` and `height` with `h-auto object-contain`, sized as below, or an `object-contain` box. Never use `object-cover`, a fixed photo frame or a background for it, `rounded-full` or `overflow-hidden` with a rounded frame that cuts its corners, and never present it as a photo of the team or the work. In a gallery, put graphics in their own section, apart from the photo grid, with `items-start` so a tall scan does not stretch its neighbors into blank cards. Outside a gallery, a column holds one image: never stack two graphics (such as a logo and a mascot) on top of each other; move the second beside the text of another section, or leave it out. A graphic always sits beside or with text, like the rest of a section\'s content: never a section that holds only an image. Beside text, it matches the height of the text as well as its column\'s width allows: let the two-column grid stretch (`items-stretch`, not `items-center`), put the graphic in a box that fills its column (`relative h-full min-h-72 w-full`), and give `next/image` `fill`, `sizes` and `object-contain`, so a tall mascot grows to the height of the words beside it and a wide logo to the full width. Cap the box at the image\'s listed width when that is narrower than the column (`[WxH]` after its URL; e.g. `mx-auto max-w-[512px]` for one listed 512 wide), so it never turns blurry. The same file with another `?w=` is the same graphic. Write alt text from what an image "shows"; without that, keep it generic and never guess what is in it.'
+  'An image marked [GRAPHIC: never crop] is a banner, sign, scan or illustration. Show all of it: give `next/image` a `width` and `height` with `h-auto object-contain`, sized as below, or an `object-contain` box. Never use `object-cover`, a fixed photo frame or a background for it, `rounded-full` or `overflow-hidden` with a rounded frame that cuts its corners, and never present it as a photo of the team or the work. In a gallery, put graphics in their own section, apart from the photo grid, with `items-start` so a tall scan does not stretch its neighbors into blank cards. Outside a gallery, a column holds one image: never stack two graphics (such as a logo and a mascot) on top of each other; move the second beside the text of another section, or leave it out. A graphic always sits beside or with text, like the rest of a section\'s content: never a section that holds only an image. Beside text, it matches the height of the text as well as its column\'s width allows: let the two-column grid stretch (`items-stretch`, not `items-center`), put the graphic in a box that fills its column (`relative h-full min-h-72 w-full`), and give `next/image` `fill`, `sizes` and `object-contain`, so a tall mascot grows to the height of the words beside it and a wide logo to the full width. Cap the box at the image\'s file width when the list gives one and it is narrower than the column (`[WxH]` after its URL; e.g. `mx-auto max-w-[512px]` for one listed 512 wide), so it never turns blurry. A `[shape ...]` entry only says the proportions: do not cap that one. The same file with another `?w=` is the same graphic. Write alt text from what an image "shows"; without that, keep it generic and never guess what is in it.'
 
 /** The logo and the site's own photos, so the new site shows the real business instead of stock or nothing. */
 export const formatImages = (schema: SiteSchema): string => {

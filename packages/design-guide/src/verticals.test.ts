@@ -107,3 +107,16 @@ describe('design direction for a resolved main action', () => {
   })
 })
 
+
+describe('profile lines that name the main action', () => {
+  it('keep the action in a list item of its own, so dropping it never drops other content', () => {
+    for (const profile of Object.values(VERTICAL_PROFILES)) {
+      for (const section of profile.homeSections.filter((s) => s.includes('{action}'))) expect(section).toMatch(/^Closing call to action: \{action\}$/)
+    }
+  })
+
+  it('still lists location, hours and contact when the site has no main action', () => {
+    expect(designDirection(VERTICAL_PROFILES['auto-services'], null)).toContain('Location and hours')
+    expect(designDirection(VERTICAL_PROFILES.legal, null)).toContain('Contact details')
+  })
+})

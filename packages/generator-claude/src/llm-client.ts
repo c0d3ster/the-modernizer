@@ -123,6 +123,8 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
   let problems: string[] = []
   // The latest attempt that parsed cleanly, used when a later attempt comes back unusable
   let lastValid: GeneratedFile[] | undefined
+  // What that attempt's checks still found, so keeping it records them
+  let lastValidProblems: string[] = []
 
   const finalize = (list: readonly GeneratedFile[]): GeneratedFile[] =>
     list.map((file) => {
@@ -134,7 +136,7 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
   const fallBack = (why: string): GeneratedFile[] | undefined => {
     if (!lastValid) return undefined
     process.stderr.write(`  [${label}] ${why}; kept the latest valid attempt\n`)
-    unresolved.push(`${label}: ${why}; kept an earlier attempt`)
+    unresolved.push(`${label}: ${why}; kept an earlier attempt`, ...lastValidProblems.map((problem) => `${label}: ${problem}`))
     return finalize(lastValid)
   }
 
@@ -218,11 +220,13 @@ export const callClaudeForFiles = async (prompt: PromptParts, label: string, { v
       // Prefer an earlier attempt that parsed over an unbuildable last one; with none, keep this one
       // rather than lose the page (the warning above says why it may not build)
       if ((files = fallBack('the last attempt has syntax errors'))) continue
+      unresolved.push(...errors.map((error) => `${label}: syntax error kept in the page, it may not build: ${error}`))
     } else {
       lastValid = repaired
     }
 
     problems = errors.length ? [] : (check?.(repaired) ?? [])
+    if (!errors.length) lastValidProblems = problems
     if (problems.length) {
       process.stderr.write(`  [${label}] generated content has problems (attempt ${attempt}/${MAX_ATTEMPTS}):\n${problems.map((p) => `    - ${p}\n`).join('')}`)
       if (attempt < MAX_ATTEMPTS) continue
