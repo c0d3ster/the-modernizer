@@ -3,7 +3,7 @@ import { access } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { isRoundBadge, localLogoUrl } from '@modernizer/generator-config'
 import { imageKey } from '@modernizer/schema'
-import type { PageSchema, SiteImage, SiteSchema } from '@modernizer/schema'
+import type { ContentBlock, PageSchema, SiteImage, SiteSchema } from '@modernizer/schema'
 
 const LOGO_FETCH_TIMEOUT_MS = 10_000
 
@@ -21,14 +21,41 @@ export interface ReplacementLogo {
 
 const isSame = (a: string | undefined, b: string): boolean => a !== undefined && imageKey(a) === imageKey(b)
 
+const IMG_TAG = /<img\b[^>]*>/gi
+const IMG_SOURCE = /\b(?:data-lazy-src|data-src|src)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
+
+/** Raw HTML without the <img> tags that show this file. */
+const withoutImgTags = (html: string, url: string): string =>
+  html.replace(IMG_TAG, (tag) => ([...tag.matchAll(IMG_SOURCE)].some(([, double, single]) => isSame(double ?? single, url)) ? '' : tag))
+
+// A field that names this file loses it, so a block that shows an image of its own never brings the old logo back
+const unlessSame = (value: string | undefined, url: string): string | undefined => (isSame(value, url) ? undefined : value)
+
+const withoutBlockImage = (block: ContentBlock, url: string): ContentBlock => {
+  switch (block.type) {
+    case 'hero':
+      return isSame(block.backgroundImageUrl, url) ? { ...block, backgroundImageUrl: undefined } : block
+    case 'image_gallery':
+      return { ...block, images: block.images.filter((image) => !isSame(image.url, url)) }
+    case 'logo_cloud':
+      return { ...block, logos: block.logos.filter((logo) => !isSame(logo.imageUrl, url)) }
+    case 'feature_grid':
+      return { ...block, features: block.features.map((feature) => ({ ...feature, iconUrl: unlessSame(feature.iconUrl, url) })) }
+    case 'team_grid':
+      return { ...block, members: block.members.map((member) => ({ ...member, photoUrl: unlessSame(member.photoUrl, url) })) }
+    case 'testimonial':
+      return { ...block, testimonials: block.testimonials.map((testimonial) => ({ ...testimonial, avatarUrl: unlessSame(testimonial.avatarUrl, url) })) }
+    case 'generic_section':
+      return { ...block, rawHtml: withoutImgTags(block.rawHtml, url) }
+    default:
+      return block
+  }
+}
+
 const withoutImage = (page: PageSchema, url: string): PageSchema => ({
   ...page,
   ...(isSame(page.ogImage, url) && { ogImage: undefined }),
-  blocks: page.blocks.map((block) => {
-    if (block.type === 'hero' && isSame(block.backgroundImageUrl, url)) return { ...block, backgroundImageUrl: undefined }
-    if (block.type === 'image_gallery') return { ...block, images: block.images.filter((image) => !isSame(image.url, url)) }
-    return block
-  }),
+  blocks: page.blocks.map((block) => withoutBlockImage(block, url)),
 })
 
 /**

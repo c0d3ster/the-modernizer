@@ -136,4 +136,13 @@ describe('isRoundBadge', () => {
     expect(isRoundBadge('<svg viewBox="0 0 100 100"><path d="M0 0"/><circle cx="50" cy="50" r="50"/></svg>')).toBe(false)
     expect(isRoundBadge('<svg viewBox="0 0 100 100"><circle cx="80" cy="80" r="10"/></svg>')).toBe(false)
   })
+
+  it('reads the fill from a style attribute or a class rule, not only a fill attribute', () => {
+    expect(isRoundBadge('<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" style="fill:none;stroke:#000"/></svg>')).toBe(false)
+    expect(isRoundBadge('<svg viewBox="0 0 100 100"><style>.st0{fill:none;stroke:#000}</style><circle class="st0" cx="50" cy="50" r="50"/></svg>')).toBe(false)
+    expect(isRoundBadge('<svg viewBox="0 0 100 100"><style>.st0{fill:#0b2239}</style><circle class="st0" cx="50" cy="50" r="50"/></svg>')).toBe(true)
+    expect(isRoundBadge('<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" style="fill:#0b2239"/></svg>')).toBe(true)
+    // A class whose rule is not in the file: undeterminable, so not taken for a disc
+    expect(isRoundBadge('<svg viewBox="0 0 100 100"><circle class="st0" cx="50" cy="50" r="50"/></svg>')).toBe(false)
+  })
 })
