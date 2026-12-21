@@ -168,6 +168,28 @@ export const localLogoUrl = (logoFile: string): string => {
   return `/logo${extension}`
 }
 
+const VIEW_BOX = /viewBox\s*=\s*["']\s*(-?[\d.]+)[\s,]+(-?[\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i
+const FIRST_SHAPE = /<(circle|ellipse|rect|path|polygon|polyline|line|image|text|use)\b([^>]*)>/i
+const numberAttribute = (attributes: string, name: string): number => Number(new RegExp(`(?<![\\w-])${name}\\s*=\\s*["']\\s*(-?[\\d.]+)`, 'i').exec(attributes)?.[1] ?? NaN)
+
+/**
+ * An SVG logo drawn on its own disc: square, with a circle under everything that fills the canvas.
+ * Such a logo is its own badge, so a light circle around it would only add a ring.
+ */
+export const isRoundBadge = (svg: string): boolean => {
+  const box = VIEW_BOX.exec(svg)?.slice(1).map(Number)
+  const shape = FIRST_SHAPE.exec(svg)
+  if (!box || !shape || !['circle', 'ellipse'].includes(shape[1]?.toLowerCase() ?? '')) return false
+  const [x = 0, y = 0, width = 0, height = 0] = box
+  if (!width || Math.abs(width - height) > width * 0.05) return false
+  const attributes = shape[2] ?? ''
+  if (/fill\s*=\s*["']none/i.test(attributes)) return false
+  const rx = numberAttribute(attributes, shape[1]?.toLowerCase() === 'circle' ? 'r' : 'rx')
+  const ry = shape[1]?.toLowerCase() === 'circle' ? rx : numberAttribute(attributes, 'ry')
+  const offCenter = Math.hypot(numberAttribute(attributes, 'cx') - (x + width / 2), numberAttribute(attributes, 'cy') - (y + height / 2))
+  return Math.min(rx, ry) >= width * 0.45 && offCenter <= width * 0.05
+}
+
 /** Puts a replacement logo file in the new site's public folder. */
 export const installLogo = async (outDir: string, logoFile: string): Promise<void> => {
   const publicDir = join(outDir, 'public')

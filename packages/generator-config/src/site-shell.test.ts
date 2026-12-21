@@ -4,7 +4,7 @@ import { PageArchetype } from '@modernizer/schema'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
-import { generateFavicon, generateIconSvg, generateMetadataExport, installLogo, localLogoUrl, monogram, siteOrigin } from './site-shell.js'
+import { generateFavicon, generateIconSvg, generateMetadataExport, installLogo, isRoundBadge, localLogoUrl, monogram, siteOrigin } from './site-shell.js'
 
 const schema = {
   siteName: 'The Correll Firm',
@@ -122,5 +122,18 @@ describe('favicon', () => {
 
   it('reads the origin through a Wayback URL', () => {
     expect(siteOrigin('http://web.archive.org/web/2020id_/http://drbobbyamos.com/')).toBe('http://drbobbyamos.com')
+  })
+})
+
+describe('isRoundBadge', () => {
+  it('knows a logo drawn on a disc that fills its square canvas', () => {
+    expect(isRoundBadge('<svg viewBox="-7.4 -8.3 526 526"><circle cx="255.6" cy="254.7" r="263" fill="#0b2239"/><path d="M0 0"/></svg>')).toBe(true)
+  })
+
+  it('does not take a wide logo, an outline, or a small dot for one', () => {
+    expect(isRoundBadge('<svg viewBox="0 0 512 298"><circle cx="256" cy="149" r="140"/></svg>')).toBe(false)
+    expect(isRoundBadge('<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="none" stroke="#000"/></svg>')).toBe(false)
+    expect(isRoundBadge('<svg viewBox="0 0 100 100"><path d="M0 0"/><circle cx="50" cy="50" r="50"/></svg>')).toBe(false)
+    expect(isRoundBadge('<svg viewBox="0 0 100 100"><circle cx="80" cy="80" r="10"/></svg>')).toBe(false)
   })
 })

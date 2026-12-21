@@ -1,4 +1,4 @@
-import { compactHtml } from '@modernizer/schema'
+import { compactHtml, imageKey } from '@modernizer/schema'
 import type { ContentBlock, MenuBlock, PageSchema, SiteSchema } from '@modernizer/schema'
 import type { PromptParts } from '../llm-client.js'
 import { verticalOf } from '@modernizer/design-guide'
@@ -46,7 +46,9 @@ const MAX_GENERIC_CHARS = 12_000
 const PAGE_PHOTOS = 12
 
 const formatPagePhotos = (schema: SiteSchema, page: PageSchema): string => {
-  const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.pageUrl === page.url).slice(0, PAGE_PHOTOS)
+  // The home hero is the home page's alone: the old About page's van photo isn't the About page's any more
+  const hero = schema.heroImageUrl && !isHomePage(schema, page) ? imageKey(schema.heroImageUrl) : undefined
+  const photos = (schema.images ?? []).filter((i) => i.kind === 'photo' && i.pageUrl === page.url && imageKey(i.url) !== hero).slice(0, PAGE_PHOTOS)
   if (!photos.length) return ''
   return `\n## Photos on this page of the original site\n${photos.map(formatPhoto).join('\n')}\n`
 }

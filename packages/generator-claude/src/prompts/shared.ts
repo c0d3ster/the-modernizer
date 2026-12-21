@@ -79,10 +79,19 @@ export const fileWidthOf = (image: SiteImage | undefined): number | undefined =>
   return encoded ? Number(encoded) : undefined
 }
 
-const logoFeatureRule = (width: number | undefined, brandedHero: boolean): string => {
+// The logo is its own badge: a light circle around it only adds a ring
+const ROUND_LOGO_RULE =
+  'The logo is already a round badge on its own solid disc: show it as it is everywhere, filling its circle edge to edge (`rounded-full`, the same size as any circle it sits in), never inside a second circle, ring, border or padded badge, on the footer too.'
+
+const ROUND_LOGO = /\b(?:round|circular)\b.*\b(?:badge|emblem|seal|logo|disc)\b|\bsolid disc\b/i
+
+/** Whether the logo is drawn on its own disc, from what the image is described as showing. */
+export const isRoundLogo = (logo: SiteImage | undefined): boolean => ROUND_LOGO.test(logo?.description ?? '')
+
+const logoFeatureRule = (width: number | undefined, brandedHero: boolean, round: boolean): string => {
   const small = width !== undefined && width < LARGE_LOGO_MIN_WIDTH
   const hero = brandedHero ? BRANDED_HERO_RULE : small ? LOGO_HERO_RULE.replace('(about max-w-md)', `(at most ${width}px wide)`) : LOGO_HERO_RULE
-  return [small && `The logo file is only ${width}px wide: never show it wider than ${width}px anywhere, or it turns blurry.`, hero, LOGO_BADGE_RULE].filter(Boolean).join(' ')
+  return [small && `The logo file is only ${width}px wide: never show it wider than ${width}px anywhere, or it turns blurry.`, hero, round ? ROUND_LOGO_RULE : LOGO_BADGE_RULE].filter(Boolean).join(' ')
 }
 
 /** One image as a prompt line: its URL, what it shows, and whether it may be cropped. */
@@ -103,9 +112,9 @@ export const formatImages = (schema: SiteSchema): string => {
   const heroShows = hero?.description ?? hero?.alt
   const lines = [
     schema.logoUrl
-      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${logoFeatureRule(fileWidthOf(logo), showsBrand(heroShows, schema.siteName))}`
+      ? `- Logo: ${schema.logoUrl}${logoAlt ? ` (${logoAlt})` : ''}. Show it in the header, small (about h-9 on phones, h-11 on desktop, \`w-auto\`, \`object-contain\`), linking home, with the site name as its alt text instead of a separate text title. Never stretch, recolor or crop it. ${logoFeatureRule(fileWidthOf(logo), showsBrand(heroShows, schema.siteName), isRoundLogo(logo))}`
       : '- Logo: none found. Set the site name as a text wordmark in the heading font.',
-    schema.heroImageUrl && `- Home hero photo (already chosen as the best of the site's photos): ${schema.heroImageUrl}${heroShows ? ` (shows: ${heroShows})` : ''}. ${HERO_SCRIM_RULE}`,
+    schema.heroImageUrl && `- Home hero photo (already chosen as the best of the site's photos): ${schema.heroImageUrl}${heroShows ? ` (shows: ${heroShows})` : ''}. Show it only as the home hero, never again on another page; where a section elsewhere wants an image and no photo is left for it, use one of the business's graphics (a wide logo, a mascot) instead. ${HERO_SCRIM_RULE}`,
     photos.length > 0 &&
       `- Other photos from the site, in page order. Use them where a section benefits from a picture (about, team, services, a gallery); never repeat one, and leave out any that would not fit:\n${photos.map((p) => `  ${formatPhoto(p)}`).join('\n')}`,
     `- ${GRAPHIC_RULE}`,

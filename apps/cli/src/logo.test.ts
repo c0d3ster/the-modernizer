@@ -1,5 +1,8 @@
 import { PageArchetype } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { checkLogo, withLogo } from './logo.js'
@@ -48,6 +51,16 @@ describe('withLogo', () => {
     expect(logoFile).toBeDefined()
     expect(out.images?.map((i) => i.url)).toEqual(['https://shop.test/a.jpg'])
     expect(forLovable).toBe(schema)
+  })
+
+  it('describes a round SVG logo as one, so no generator draws a second circle around it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'logo-'))
+    const round = join(dir, 'round.svg')
+    writeFileSync(round, '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="#0b2239"/></svg>')
+    const wide = join(dir, 'wide.svg')
+    writeFileSync(wide, '<svg viewBox="0 0 300 100"><path d="M0 0"/></svg>')
+    expect(withLogo(schema, round).schema.images?.[0]).toMatchObject({ url: '/logo.svg', kind: 'logo', description: expect.stringContaining('round badge') })
+    expect(withLogo(schema, wide).schema.images?.map((i) => i.url)).toEqual(['https://shop.test/a.jpg'])
   })
 
   it('returns the schema as it is without --logo', () => {

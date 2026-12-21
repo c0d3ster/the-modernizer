@@ -257,3 +257,28 @@ describe('image sizes in the prompt', () => {
     expect(cached).toContain('never turns blurry')
   })
 })
+
+describe('a round logo and the hero photo across pages', () => {
+  const logo = (description?: string): SiteSchema =>
+    site({ logoUrl: '/logo.svg', images: [{ url: '/logo.svg', kind: 'logo', isGraphic: true, ...(description && { description }), pageUrl: 'https://example.com/', order: 0 }] })
+
+  it('shows a round logo as it is, with no second circle around it', () => {
+    expect(buildShellPrompt(logo('A round badge: the logo is drawn on its own solid disc')).cached).toContain('never inside a second circle')
+    expect(buildShellPrompt(logo()).cached).toContain('solid light badge')
+  })
+
+  it('keeps the home hero photo off the page it came from', () => {
+    const van = 'https://example.com/van.jpg?w=1024'
+    const schema = site({
+      heroImageUrl: 'https://example.com/van.jpg?w=2048',
+      images: [
+        { url: van, kind: 'photo', pageUrl: 'https://example.com/about', order: 0 },
+        { url: 'https://example.com/crew.jpg', kind: 'photo', pageUrl: 'https://example.com/about', order: 1 },
+      ],
+      pages: withPage('/about', 'About'),
+    })
+    const { task } = buildPagePrompt(schema, schema.pages[1]!, '')
+    expect(task).toContain('https://example.com/crew.jpg')
+    expect(task).not.toContain(van)
+  })
+})
