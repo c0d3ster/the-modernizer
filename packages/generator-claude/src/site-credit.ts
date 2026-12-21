@@ -26,7 +26,7 @@ export const footerErrors = (files: readonly GeneratedFile[], socialLinks: reado
     ...(content.includes(FOOTER_END) ? [] : [`${path}: wrap the whole footer in one <footer> element`]),
     ...socialLinks
       .filter(({ url }) => !content.includes(profileKey(url)))
-      .map(({ platform, url }) => `${path}: link the ${platform} profile (${url}); with no lucide-react icon for it, use its name as a small text link`),
+      .map(({ platform, url }) => `${path}: link the ${platform} profile (${url}) with <SocialIcon platform="${platform}" />`),
   ])
 
 const withCredit = (source: string): string => {
