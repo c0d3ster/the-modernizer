@@ -40,4 +40,27 @@ describe('skippedContent', () => {
       { kind: 'embed', summary: 'Google Map', target: 'www.google.com/maps/embed', pages: ['/contact/'] },
     ])
   })
+
+  it('reports a form whose fields have no readable labels', () => {
+    const html = '<form><input type="text" name="field1"><input type="text" name="field2"></form>'
+    expect(skippedContent([page('/', html)], [])).toEqual([{ kind: 'form', summary: 'Form with 2 unlabeled fields', pages: ['/'] }])
+  })
+
+  it('survives a field id with a quote or backslash', () => {
+    const html = String.raw`<form><label for="a\">Name</label><input id="a\" type="text"><input id='x"y' type="text" placeholder="Email"></form>`
+    expect(skippedContent([page('/', html)], [])[0]?.summary).toContain('Email')
+  })
+
+  it('finds a lazy-loaded frame', () => {
+    const html = '<iframe src="about:blank" data-src="https://www.youtube.com/embed/abc"></iframe><iframe data-lazy-src="https://www.google.com/maps/embed?pb=1"></iframe>'
+    expect(skippedContent([page('/', html)], []).map((item) => item.summary)).toEqual(['YouTube video', 'Google Map'])
+  })
+
+  it('does not count a map with another query as kept, and counts one kept as a contact map', () => {
+    const html = '<iframe src="https://www.google.com/maps/embed?pb=2"></iframe>'
+    const keptOther = [{ type: 'embed' as const, embedHtml: '<iframe src="https://www.google.com/maps/embed?pb=1"></iframe>' }]
+    expect(skippedContent([page('/', html)], keptOther)).toHaveLength(1)
+    const keptContact = [{ type: 'contact_info' as const, mapEmbedUrl: 'https://www.google.com/maps/embed?pb=2' }]
+    expect(skippedContent([page('/', html)], keptContact)).toEqual([])
+  })
 })
