@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { localLogoUrl } from '@modernizer/generator-config'
+import { isRoundBadge, localLogoUrl } from '@modernizer/generator-config'
 import { imageKey } from '@modernizer/schema'
-import type { PageSchema, SiteSchema } from '@modernizer/schema'
+import type { PageSchema, SiteImage, SiteSchema } from '@modernizer/schema'
 
 const LOGO_FETCH_TIMEOUT_MS = 10_000
+
+export const ROUND_LOGO_DESCRIPTION = 'A round badge: the logo is drawn on its own solid disc'
 
 export const isWebUrl = (value: string): boolean => /^https?:\/\//i.test(value)
 
@@ -48,8 +51,14 @@ export const withLogo = (schema: SiteSchema, logo: string | undefined): Replacem
   const cleaned = withoutOldLogo(schema)
   if (isWebUrl(logo)) return { schema: { ...cleaned, logoUrl: logo }, forLovable: { ...cleaned, logoUrl: logo } }
   const logoFile = resolve(logo)
+  const logoUrl = localLogoUrl(logoFile)
+  // A logo drawn on its own disc is described as one, so no generator puts a second circle around it
+  const round = /\.svg$/i.test(logoFile) && isRoundBadge(readFileSync(logoFile, 'utf8'))
+  const images: SiteImage[] | undefined = round
+    ? [{ url: logoUrl, kind: 'logo', isGraphic: true, description: ROUND_LOGO_DESCRIPTION, pageUrl: schema.rootUrl, order: 0 }, ...(cleaned.images ?? [])]
+    : cleaned.images
   // Lovable can't read the file, so it keeps the original logo and everything that goes with it
-  return { schema: { ...cleaned, logoUrl: localLogoUrl(logoFile) }, logoFile, forLovable: schema }
+  return { schema: { ...cleaned, logoUrl, ...(images && { images }) }, logoFile, forLovable: schema }
 }
 
 /** Fails before any paid work when the --logo file is missing or not an image, or the web address doesn't serve one. */

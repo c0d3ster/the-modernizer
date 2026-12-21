@@ -94,9 +94,11 @@ export const Footer = ({ siteName, nav, phone, email, address }: FooterProps): R
           )}
         </div>
         <Separator className="my-8" />
-        <p className="text-center text-xs text-muted-foreground">© {year} {siteName}. All rights reserved.</p>
+        <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground sm:flex-row sm:justify-between">
+          <p>© {year} {siteName}. All rights reserved.</p>
+          <SiteCredit />
+        </div>
       </div>
-      <SiteCredit />
     </footer>
   )
 }
