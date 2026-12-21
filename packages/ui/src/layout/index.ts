@@ -1,3 +1,5 @@
 export { Navbar } from './Navbar'
 export { Footer } from './Footer'
 export { SiteCredit } from './SiteCredit'
+export { SocialIcon } from './SocialIcon'
+export type { SocialIconProps } from './SocialIcon'

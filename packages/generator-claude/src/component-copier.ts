@@ -15,6 +15,7 @@ const SITE_FILES = [
   { from: 'blocks/Eyebrow.tsx', to: 'src/components/site/eyebrow.tsx' },
   { from: 'blocks/PageHeader.tsx', to: 'src/components/site/page-header.tsx' },
   { from: 'layout/SiteCredit.tsx', to: 'src/components/site/site-credit.tsx' },
+  { from: 'layout/SocialIcon.tsx', to: 'src/components/site/social-icon.tsx' },
   { from: 'blocks/MenuCategoryNav.tsx', to: 'src/components/site/menu-category-nav.tsx' },
 ]
 

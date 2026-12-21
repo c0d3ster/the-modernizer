@@ -234,3 +234,30 @@ describe('rounded frames', () => {
   })
 })
 
+
+describe('stacked graphics', () => {
+  const twoGraphics: SiteSchema = {
+    ...schema,
+    images: [...(schema.images ?? []), { url: 'https://plumber.test/mascot.jpg', kind: 'photo', isGraphic: true, pageUrl: 'https://plumber.test/', order: 1 }],
+  }
+  const run = (wrapper: string): string[] =>
+    contentErrors(
+      [{ path: 'page.tsx', content: `const a = <div className="${wrapper}">\n  <Image src="https://plumber.test/banner.jpg?w=512" alt="" width={512} height={298} />\n  <Image src="https://plumber.test/mascot.jpg" alt="" width={683} height={1024} />\n</div>` }],
+      siteFacts(twoGraphics)
+    )
+
+  it('sends back two graphics sharing one spot, stacked or side by side', () => {
+    expect(run('flex flex-col items-center gap-8')).toHaveLength(1)
+    expect(run('mx-auto')[0]).toContain('share one spot')
+    expect(run('flex flex-col sm:flex-row gap-8')).toHaveLength(1)
+  })
+
+  it('sees through a wrapper around each image', () => {
+    const wrapped = '<div className="flex flex-col gap-8">\n  <div className="max-w-md"><Image src="https://plumber.test/banner.jpg?w=512" alt="" /></div>\n  <div><Image src="https://plumber.test/mascot.jpg" alt="" /></div>\n</div>'
+    expect(contentErrors([{ path: 'page.tsx', content: `const a = ${wrapped}` }], siteFacts(twoGraphics))).toHaveLength(1)
+  })
+
+  it('lets a gallery grid show graphics in a row', () => {
+    expect(run('grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6')).toEqual([])
+  })
+})

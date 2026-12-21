@@ -240,3 +240,20 @@ describe('text over the hero photo', () => {
     expect(cached).toContain('bg-gradient-to-t from-black/90')
   })
 })
+
+describe('image sizes in the prompt', () => {
+  it('gives each image its shape, so a tall mascot and a wide logo can be sized alike', () => {
+    const { task } = buildPagePrompt(
+      site({ images: [{ url: 'https://example.com/mascot.jpg', kind: 'photo', width: 683, height: 1024, isGraphic: true, pageUrl: 'https://example.com/', order: 1 }] }),
+      site({}).pages[0]!,
+      ''
+    )
+    expect(task).toContain('https://example.com/mascot.jpg [683x1024]')
+  })
+
+  it('has a graphic beside text grow to the height of that text, capped at its own width', () => {
+    const { cached } = buildShellPrompt(site({}))
+    expect(cached).toContain('`items-stretch`, not `items-center`')
+    expect(cached).toContain('never turns blurry')
+  })
+})

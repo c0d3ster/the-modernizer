@@ -219,6 +219,46 @@ const cropsImage = (elementText: string): boolean => {
   return !(classes.includes('object-contain') && classes.some((token) => PADDING.test(token)))
 }
 
+const IMAGE_TAGS = new Set(['Image', 'img'])
+
+const classesOf = (element: ts.JsxElement, source: ts.SourceFile): string[] => {
+  const attribute = element.openingElement.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(source) === 'className')
+  return attribute ? attribute.getText(source).split(/[\s"'`{}(),=]+/) : []
+}
+
+// A grid of three or more columns is a gallery of graphics, where sharing a row is the point
+const isGalleryGrid = (classes: readonly string[]): boolean => classes.some((c) => /(?:^|:)grid-cols-(?:[3-9]|1\d)$/.test(c))
+
+const isBlankText = (node: ts.Node): boolean => ts.isJsxText(node) && node.containsOnlyTriviaWhiteSpaces
+
+/**
+ * Two graphics sharing one spot (a logo over a mascot, or squeezed side by side into half a
+ * section), which reads as a pile and shrinks both: each belongs beside text of its own.
+ */
+const stackedGraphics = (path: string, content: string, graphics: readonly string[]): string[][] => {
+  const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+  const stacks: string[][] = []
+  // An image, or a wrapper that holds nothing but one
+  const graphicIn = (node: ts.Node): string | undefined => {
+    if (ts.isJsxElement(node)) {
+      const inner = node.children.filter((child) => !isBlankText(child))
+      return inner.length === 1 && inner[0] ? graphicIn(inner[0]) : undefined
+    }
+    if (!ts.isJsxSelfClosingElement(node) || !IMAGE_TAGS.has(node.tagName.getText(source))) return undefined
+    const shown = new Set(literalsIn(node).flatMap((text) => text.split(/[\s,]+/)).map(imageKey))
+    return graphics.find((url) => shown.has(url))
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxElement(node) && !isGalleryGrid(classesOf(node, source))) {
+      const shown = node.children.flatMap((child) => graphicIn(child) ?? [])
+      if (shown.length > 1) stacks.push(shown)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return stacks
+}
+
 /** Graphics placed with object-cover, which cuts their text off ("TACEY PLUMBING L"). */
 const croppedGraphics = (path: string, content: string, graphics: readonly string[]): string[] => {
   const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
@@ -391,6 +431,9 @@ export const contentErrors = (files: readonly { path: string; content: string }[
       }),
       ...inventedClaims(path, content, facts).map((claim) => `${path}: the original site never says the business is or offers "${claim}". Remove that claim`),
       ...croppedGraphics(path, content, facts.graphics).map((url) => `${path}: ${url} is a graphic and object-cover or rounded-full crops it. Show all of it with object-contain and its own proportions`),
+      ...stackedGraphics(path, content, facts.graphics).map(
+        (urls) => `${path}: ${urls.join(' and ')} share one spot, stacked or squeezed side by side. Keep one here and move the other beside the text of a different section (never into a section by itself), or leave it out`
+      ),
       ...quotesIn(path, content)
         .filter((quote) => !isFromSite(quote, facts))
         .map((quote) => `${path}: this quote is not on the original site, word for word: "${quote.slice(0, 120)}". Copy real quotes exactly, or leave the section out`),
