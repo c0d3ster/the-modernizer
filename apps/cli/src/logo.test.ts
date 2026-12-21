@@ -45,6 +45,28 @@ describe('withLogo', () => {
     }
   })
 
+  it('also takes it out of logo clouds, feature icons, team photos and <img> tags in loose sections', () => {
+    const more: SiteSchema = {
+      ...schema,
+      pages: [
+        {
+          ...schema.pages[0]!,
+          blocks: [
+            { type: 'logo_cloud', logos: [{ name: 'Old', imageUrl: `${OLD}?w=90` }, { name: 'Partner', imageUrl: 'https://shop.test/p.png' }] },
+            { type: 'feature_grid', features: [{ title: 'A', description: 'a', iconUrl: OLD }] },
+            { type: 'team_grid', members: [{ name: 'Sam', photoUrl: OLD }] },
+            { type: 'generic_section', rawHtml: `<p>Hi</p><img class="x" src="${OLD}" alt="logo"><img src="https://shop.test/a.jpg">` },
+          ],
+        },
+      ],
+    }
+    const blocks = withLogo(more, 'https://cdn.test/new.png').schema.pages[0]?.blocks
+    expect(blocks?.[0]).toMatchObject({ logos: [{ name: 'Partner' }] })
+    expect(blocks?.[1]).toMatchObject({ features: [{ iconUrl: undefined }] })
+    expect(blocks?.[2]).toMatchObject({ members: [{ photoUrl: undefined }] })
+    expect(blocks?.[3]).toMatchObject({ rawHtml: '<p>Hi</p><img src="https://shop.test/a.jpg">' })
+  })
+
   it('does the same for a logo file, and leaves the Lovable schema alone', () => {
     const { schema: out, forLovable, logoFile } = withLogo(schema, 'new-logo.png')
     expect(out.logoUrl).toBe('/logo.png')
