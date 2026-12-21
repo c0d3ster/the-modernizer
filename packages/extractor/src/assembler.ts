@@ -192,7 +192,8 @@ export const extract = async (
     nav,
     ...(footer && { footer }),
     pages,
-    ...(skipped.length > 0 && { skipped }),
+    // Always written, even empty, so a schema without it reads as "not checked" rather than "nothing left out"
+    skipped,
   }
 
   // validate the whole thing before returning

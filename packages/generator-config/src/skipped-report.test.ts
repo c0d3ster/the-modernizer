@@ -19,7 +19,13 @@ describe('skippedLines', () => {
 
 describe('skippedReport', () => {
   it('says so when nothing was left out', () => {
-    expect(skippedReport()).toContain('Nothing')
+    expect(skippedReport([])).toContain('Nothing')
+  })
+
+  it('does not claim all clear for a schema that never checked', () => {
+    const report = skippedReport()
+    expect(report).not.toContain('Nothing')
+    expect(report).toContain('Extract the site again')
   })
 
   it('lists left-out items and the problems the generator could not fix', () => {

@@ -58,6 +58,8 @@ const isHidden = (width: string | undefined, height: string | undefined, style: 
 interface Found {
   item: Omit<SkippedItem, 'pages' | 'everyPage'>
   page: string
+  /** What tells two embeds apart: the target with its query, since one map or plugin differs from another only there */
+  identity?: string
 }
 
 const formsOn = ($: CheerioAPI, pageUrl: string): Found[] =>
@@ -75,29 +77,47 @@ const formsOn = ($: CheerioAPI, pageUrl: string): Found[] =>
       const asked = fields
         .map((field) => {
           const id = $(field).attr('id')
-          const forId = id ? $(form).find(`label[for="${id}"]`).first().text() : ''
+          // Compared as text: an id with a quote or backslash would break a selector
+          const forId = id ? $(form).find('label').filter((_, label) => $(label).attr('for') === id).first().text() : ''
           return clean(forId || $(field).closest('label').text() || $(field).attr('aria-label') || $(field).attr('placeholder') || $(field).attr('name') || '')
         })
       const labels = [...new Set(asked.filter(isLabel))]
-      if (!labels.length) return []
+      // Fields a visitor fills in, though nothing names them: still a form the new site doesn't have
+      if (!labels.length && !fields.length) return []
+      const summary = labels.length ? `Form with ${labels.join(', ')}` : `Form with ${fields.length} unlabeled field${fields.length === 1 ? '' : 's'}`
       const target = externalTarget($(form).attr('action'), pageUrl)
-      return [{ item: { kind: 'form', summary: `Form with ${labels.join(', ')}`, ...(target && { target }) }, page: pathOf(pageUrl) }]
+      return [{ item: { kind: 'form', summary, ...(target && { target }) }, page: pathOf(pageUrl) }]
     })
 
 const embedsOn = ($: CheerioAPI, pageUrl: string): Found[] =>
-  $('iframe[src], embed[src], object[data], video')
+  $('iframe, embed[src], object[data], video')
     .toArray()
     .filter((node) => !isHidden($(node).attr('width'), $(node).attr('height'), $(node).attr('style')))
     .flatMap((node): Found[] => {
-      const raw = $(node).attr('src') ?? $(node).attr('data') ?? $(node).find('source[src]').attr('src')
+      // A lazy-loaded frame keeps its address in a data attribute until it scrolls into view
+      const raw = [$(node).attr('src'), $(node).attr('data-src'), $(node).attr('data-lazy-src'), $(node).attr('data'), $(node).find('source[src]').attr('src')].find((value) => value && value.trim() && value.trim() !== 'about:blank')
       const src = resolve(raw, pageUrl)
       if (!src || !/^https?:$/.test(src.protocol) || NOT_CONTENT_HOST.test(src.host) || NOT_CONTENT_HOST.test(`${src.host}${src.pathname}`)) return []
       const summary = $(node).is('video') ? 'Video' : embedName(src)
-      return [{ item: { kind: 'embed', summary, target: `${src.host}${src.pathname}` }, page: pathOf(pageUrl) }]
+      return [{ item: { kind: 'embed', summary, target: `${src.host}${src.pathname}` }, page: pathOf(pageUrl), identity: `${src.host}${src.pathname}${src.search}` }]
     })
 
-const embedSources = (blocks: readonly ContentBlock[]): string =>
-  blocks.flatMap((block) => (block.type === 'embed' ? [block.embedHtml] : [])).join('\n')
+const ADDRESS = /https?:\/\/[^\s"'<>]+/g
+
+/** The addresses the kept embeds and contact blocks show (a map kept as contact_info.mapEmbedUrl counts), query included. */
+const embedSources = (blocks: readonly ContentBlock[]): Set<string> =>
+  new Set(
+    blocks
+      .flatMap((block) => {
+        if (block.type === 'embed') return [block.embedHtml]
+        return block.type === 'contact_info' && block.mapEmbedUrl ? [block.mapEmbedUrl] : []
+      })
+      .flatMap((html) => [...html.replace(/&amp;/g, '&').matchAll(ADDRESS)])
+      .flatMap(([address]) => {
+        const url = resolve(address, address)
+        return url ? [`${url.host}${url.pathname}${url.search}`] : []
+      })
+  )
 
 /**
  * Forms and embeds on the old pages that the schema doesn't carry, one entry each however many
@@ -110,9 +130,9 @@ export const skippedContent = (pages: readonly SkippedPage[], blocks: readonly C
   for (const { url, rawHtml } of pages) {
     const $ = cheerio.load(rawHtml)
     $(`${PLATFORM_CHROME_SELECTOR}, noscript, script, template`).remove()
-    for (const { item, page } of [...formsOn($, url), ...embedsOn($, url)]) {
-      if (item.kind === 'embed' && item.target && kept.includes(item.target)) continue
-      const key = `${item.kind}|${item.summary}|${item.target ?? ''}`
+    for (const { item, page, identity } of [...formsOn($, url), ...embedsOn($, url)]) {
+      if (item.kind === 'embed' && identity && kept.has(identity)) continue
+      const key = `${item.kind}|${item.summary}|${identity ?? item.target ?? ''}`
       const entry = items.get(key) ?? { ...item, pages: [] }
       if (!entry.pages.includes(page)) entry.pages.push(page)
       items.set(key, entry)
