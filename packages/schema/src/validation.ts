@@ -111,6 +111,7 @@ export const imageGalleryBlockSchema = z.object({
       url: z.string(),
       alt: z.string().optional(),
       caption: z.string().optional(),
+      group: z.number().optional(),
     })
   ),
 })

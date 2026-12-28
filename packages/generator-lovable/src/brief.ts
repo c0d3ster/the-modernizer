@@ -39,7 +39,7 @@ const contentLines = (block: ContentBlock): string[] => {
     case 'stats':
       return block.stats.map((s) => `- ${s.value} ${s.label}`)
     case 'image_gallery':
-      return block.images.map((i) => `- ${i.url}${i.caption ? ` (caption: ${i.caption})` : ''}`)
+      return block.images.map((i) => `- ${i.group ? `[project ${i.group}, keep together] ` : ''}${i.url}${i.caption ? ` (caption: ${i.caption})` : ''}`)
     case 'pricing_table':
       return block.tiers.map((t) => `- ${[t.name, t.price, t.description, ...t.features].filter(Boolean).join(' | ')}`)
     case 'logo_cloud':

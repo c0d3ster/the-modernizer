@@ -97,6 +97,8 @@ export interface ImageGalleryBlock {
     url: string
     alt?: string
     caption?: string
+    /** Photos with the same number shared one slideshow on the old site (one project, one event) and stay together */
+    group?: number
   }>
 }
 
