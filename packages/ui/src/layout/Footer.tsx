@@ -3,6 +3,7 @@ import { Separator } from '../shadcn/separator'
 import { cn } from '../lib/cn'
 import { container } from '../styles/tokens'
 import { SiteCredit } from './SiteCredit'
+import { SocialIcon } from './SocialIcon'
 
 interface FooterProps {
   siteName: string
@@ -10,6 +11,8 @@ interface FooterProps {
   phone?: string
   email?: string
   address?: string
+  license?: string
+  socialLinks?: { platform: string; url: string }[]
 }
 
 const FooterNavSection = ({ item }: { item: NavItem }): React.ReactElement => {
@@ -46,7 +49,7 @@ const FooterNavSection = ({ item }: { item: NavItem }): React.ReactElement => {
   )
 }
 
-export const Footer = ({ siteName, nav, phone, email, address }: FooterProps): React.ReactElement => {
+export const Footer = ({ siteName, nav, phone, email, address, license, socialLinks = [] }: FooterProps): React.ReactElement => {
   const year = new Date().getFullYear()
   const hasGrouped = nav.some((item) => item.children && item.children.length > 0)
 
@@ -57,6 +60,16 @@ export const Footer = ({ siteName, nav, phone, email, address }: FooterProps): R
           <div>
             <p className="font-bold">{siteName}</p>
             {address && <p className="mt-2 text-sm text-muted-foreground">{address}</p>}
+            {license && <p className="mt-2 text-sm text-muted-foreground">{license}</p>}
+            {socialLinks.length > 0 && (
+              <div className="mt-4 flex gap-4">
+                {socialLinks.map(({ platform, url }) => (
+                  <a key={url} href={url} target="_blank" rel="noopener noreferrer" aria-label={`${siteName} on ${platform}`} className="text-muted-foreground transition-colors hover:text-foreground">
+                    <SocialIcon platform={platform} />
+                  </a>
+                ))}
+              </div>
+            )}
             <nav
               className={cn(
                 'mt-5 border-t border-border/60 pt-5',

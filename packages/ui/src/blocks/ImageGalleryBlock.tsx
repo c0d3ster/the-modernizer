@@ -1,6 +1,7 @@
 import type { ImageGalleryBlock as ImageGalleryBlockData } from '@modernizer/schema'
 import Image from 'next/image'
 import { cn } from '../lib/cn'
+import { gridColumns } from '../lib/grid'
 import { skipOptimization } from '../lib/image'
 import { container, section } from '../styles/tokens'
 
@@ -17,7 +18,7 @@ export const ImageGalleryBlock = ({ block }: ImageGalleryBlockProps): React.Reac
         {heading && (
           <h2 className="mb-10 text-3xl font-bold tracking-tight text-primary lg:text-4xl">{heading}</h2>
         )}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className={cn('grid gap-4', gridColumns(images.length))}>
           {images.map((image, i) => (
             <figure key={i} className="overflow-hidden rounded-xl">
               <div className="relative aspect-video w-full">

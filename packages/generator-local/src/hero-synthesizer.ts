@@ -142,7 +142,7 @@ export const synthesizeHero = (schema: SiteSchema, action?: SiteAction | null): 
   const hero: HeroBlock = {
     type: 'hero',
     heading: schema.siteName,
-    subheading: schema.tagline,
+    subheading: schema.tagline ?? schema.footer?.license,
     ctaText: action?.text ?? (ctaPage ? 'Get in touch' : undefined),
     ctaUrl: action?.url ?? (ctaPage ? toRelativePath(ctaPage, schema.rootUrl) : undefined),
     backgroundImageUrl: extractedBg,
