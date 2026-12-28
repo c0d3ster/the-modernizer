@@ -26,7 +26,7 @@ export const collectImageHostnames = (schema: SiteSchema): string[] => {
         tryAdd(block.backgroundImageUrl)
         break
       case 'feature_grid':
-        block.features.forEach((f) => tryAdd(f.iconUrl))
+        block.features.forEach((f) => { tryAdd(f.iconUrl); tryAdd(f.imageUrl) })
         break
       case 'testimonial':
         block.testimonials.forEach((t) => tryAdd(t.avatarUrl))

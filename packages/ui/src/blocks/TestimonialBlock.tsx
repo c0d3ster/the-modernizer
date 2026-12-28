@@ -2,6 +2,7 @@ import type { TestimonialBlock as TestimonialBlockData } from '@modernizer/schem
 import { Card, CardContent } from '../shadcn/card'
 import { Avatar, AvatarImage, AvatarFallback } from '../shadcn/avatar'
 import { cn } from '../lib/cn'
+import { initials } from '../lib/initials'
 import { container, section } from '../styles/tokens'
 
 interface TestimonialBlockProps {
@@ -25,7 +26,7 @@ export const TestimonialBlock = ({ block }: TestimonialBlockProps): React.ReactE
                 <div className="flex items-center gap-3">
                   <Avatar className="h-9 w-9">
                     {t.avatarUrl && <AvatarImage src={t.avatarUrl} alt={t.author} />}
-                    <AvatarFallback className="bg-primary text-primary-foreground">{t.author.slice(0, 2).toUpperCase()}</AvatarFallback>
+                    <AvatarFallback className="bg-primary text-primary-foreground">{initials(t.author)}</AvatarFallback>
                   </Avatar>
                   <div>
                     <p className="text-sm font-semibold">{t.author}</p>

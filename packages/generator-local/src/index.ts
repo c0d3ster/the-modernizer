@@ -11,6 +11,7 @@ import { placeBlocks } from './block-placer.js'
 import { synthesizeGallery, synthesizeHero, synthesizePageHeaders } from './hero-synthesizer.js'
 import { resolveSiteStyle } from './site-style.js'
 import { shortenHeroLeads } from './hero-lead.js'
+import { tidyBlocks } from './tidy-blocks.js'
 import {
   generatePackageJson,
   generateNextConfig,
@@ -49,7 +50,7 @@ export const generateSite = async (schema: SiteSchema, outputDir: string, logoFi
   schema = synthesizePageHeaders(schema)
   // Long welcome paragraphs leave the hero; the overflow follows it as a text section
   schema = shortenHeroLeads(schema)
-  schema = synthesizeGallery(schema)
+  schema = tidyBlocks(synthesizeGallery(schema))
 
   // 1. Copy component library (shadcn primitives, blocks, layout, lib, styles, schema types)
   await copyComponents(outputDir)

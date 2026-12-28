@@ -248,6 +248,8 @@ export const generateLayout = (schema: SiteSchema, style?: SiteStyle): string =>
   if (schema.footer?.phone) footerProps.push(`phone={${JSON.stringify(schema.footer.phone)}}`)
   if (schema.footer?.email) footerProps.push(`email={${JSON.stringify(schema.footer.email)}}`)
   if (schema.footer?.address) footerProps.push(`address={${JSON.stringify(schema.footer.address)}}`)
+  if (schema.footer?.license) footerProps.push(`license={${JSON.stringify(schema.footer.license)}}`)
+  if (schema.footer?.socialLinks?.length) footerProps.push(`socialLinks={${JSON.stringify(schema.footer.socialLinks)}}`)
   const footerPropsStr = footerProps.length > 0 ? ` ${footerProps.join(' ')}` : ''
 
   // The vertical's fonts, main action and header phone; without a style, the plain shell
