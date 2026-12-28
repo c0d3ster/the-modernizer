@@ -82,6 +82,8 @@ const requestHeroImageBytes = async (prompt: string): Promise<Buffer | null> => 
 export const fillMissingHeroImages = async (schema: SiteSchema, outDir: string, verbose = false): Promise<SiteSchema> => {
   let generatedCount = 0
   let skippedForMissingKey = false
+  // One share image on several pages is the site's card, usually its logo, not a photo of any page
+  const isShared = (url: string): boolean => schema.pages.filter((page) => page.ogImage === url).length > 1
 
   const processPage = async (page: PageSchema): Promise<PageSchema> => {
     const blocks = await Promise.all(
@@ -90,7 +92,7 @@ export const fillMissingHeroImages = async (schema: SiteSchema, outDir: string, 
         // A graphic (a name banner) is cropped by a full-bleed background, so it counts as no image at all
         const { backgroundImageUrl, ...bare } = block
         if (backgroundImageUrl && !isGraphicUrl(backgroundImageUrl, schema.images)) return block
-        if (page.ogImage && !isGraphicUrl(page.ogImage, schema.images)) return { ...bare, backgroundImageUrl: page.ogImage }
+        if (page.ogImage && !isShared(page.ogImage) && !isGraphicUrl(page.ogImage, schema.images)) return { ...bare, backgroundImageUrl: page.ogImage }
 
         if (!process.env['GEMINI_API_KEY']) {
           skippedForMissingKey = true

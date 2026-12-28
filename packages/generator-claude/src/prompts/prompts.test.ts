@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PageArchetype } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 
-import { buildPagePrompt } from './page-prompt.js'
+import { NO_LABEL_RULE, buildPagePrompt } from './page-prompt.js'
 import { buildShellPrompt } from './shell-prompt.js'
 import { generateClaudeLayout } from '../layout.js'
 
@@ -37,6 +37,15 @@ describe('vertical design direction in the Claude prompts', () => {
     expect(cached).toContain('Fraunces')
     expect(task).toContain('"Make a reservation"')
     expect(task).not.toContain('tap-to-call')
+  })
+
+  it('drops labels above headings for a trade but keeps them for softer verticals', () => {
+    const taskFor = (vertical: 'home-services' | 'dental'): string => {
+      const schema = site({ vertical, pages: withPage('/about', 'About') })
+      return buildPagePrompt(schema, schema.pages[1]!, '').task
+    }
+    expect(taskFor('home-services')).toContain(NO_LABEL_RULE)
+    expect(taskFor('dental')).not.toContain(NO_LABEL_RULE)
   })
 
   it('uses the vertical set on the schema over detection', () => {

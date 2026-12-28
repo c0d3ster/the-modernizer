@@ -9,7 +9,7 @@ import { crawl, sampleRenderedBrand } from '@modernizer/crawler'
 import { COLOR_SOURCES, extract, getUsageStats, imageInventory, withColorSource } from '@modernizer/extractor'
 import type { ColorSourceChoice } from '@modernizer/extractor'
 import { generateSite } from '@modernizer/generator-local'
-import { VERTICAL_IDS, siteSchemaSchema, verticalIdSchema } from '@modernizer/schema'
+import { VERTICAL_IDS, rootedSchema, siteSchemaSchema, verticalIdSchema } from '@modernizer/schema'
 import type { SiteSchema } from '@modernizer/schema'
 import { verticalFromBusinessType, verticalOf } from '@modernizer/design-guide'
 import { generateLovable } from '@modernizer/generator-lovable'
@@ -46,7 +46,9 @@ const runGenerators = async (original: SiteSchema, opts: GenerateOptions, log: (
 
 /** One generator, or all three from the same schema with --compare. */
 const runEachGenerator = async (original: SiteSchema, opts: GenerateOptions, log: (msg: string) => void): Promise<void> => {
-  const { schema, logoFile, forLovable } = withLogo(original, opts.logo)
+  const { schema: withNewLogo, logoFile, forLovable } = withLogo(original, opts.logo)
+  // Lovable reads the original pages, so it keeps their real addresses
+  const schema = rootedSchema(withNewLogo)
   const outDir = resolve(opts.output ?? join('.generated', slugify(schema.siteName)))
   if (opts.compare) {
     await mkdir(outDir, { recursive: true })

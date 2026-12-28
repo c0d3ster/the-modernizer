@@ -38,6 +38,12 @@ describe('fillMissingHeroImages', () => {
     expect(await heroOf(schemaWith(undefined, banner))).toEqual({ type: 'hero', heading: 'Plumber' })
   })
 
+  it('skips a share image that several pages use', async () => {
+    const schema = schemaWith(undefined, 'https://plumber.test/card.png')
+    const shared = { ...schema, pages: schema.pages.flatMap((page) => [page, { ...page, url: `${page.url}about` }]) }
+    expect(await heroOf(shared)).toEqual({ type: 'hero', heading: 'Plumber' })
+  })
+
   it('uses a photo as the background, from the block or the page', async () => {
     expect(await heroOf(schemaWith('https://plumber.test/van.jpg', banner))).toMatchObject({ backgroundImageUrl: 'https://plumber.test/van.jpg' })
     expect(await heroOf(schemaWith(`${banner}?w=1200`, 'https://plumber.test/van.jpg'))).toMatchObject({ backgroundImageUrl: 'https://plumber.test/van.jpg' })

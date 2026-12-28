@@ -192,7 +192,7 @@ ${formatImages(schema)}
 - Mobile-first responsive design
 
 ## Facts
-Use only facts that appear in this prompt or the page content. Never invent customer quotes or testimonials, phone numbers, addresses, emails, hours, prices, ratings, review counts, years in business, awards or service areas. Never call the business insured, bonded, licensed, certified, guaranteed or available 24/7 unless the content says so: "licensed" alone does not make it "licensed and insured"; and never use placeholder numbers like 555. If a fact you would like to show is missing, leave that element out: no empty \`tel:\` or \`mailto:\` links, no hidden or "placeholder" buttons.
+Use only facts that appear in this prompt or the page content. Never invent customer quotes or testimonials, phone numbers, addresses, emails, hours, prices, ratings, review counts, years in business, awards or service areas. Never call the business insured, bonded, licensed, certified, guaranteed or available 24/7 unless the content says so: "licensed" alone does not make it "licensed and insured"; and never use placeholder numbers like 555. Never widen a claim: an in-house architect does not make every trade in-house, and a photo is not the business's own work unless the site says so. If a fact you would like to show is missing, leave that element out: no empty \`tel:\` or \`mailto:\` links, no hidden or "placeholder" buttons.
 
 ${direction}
 

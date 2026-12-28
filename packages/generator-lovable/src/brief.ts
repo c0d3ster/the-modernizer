@@ -129,9 +129,10 @@ ${describePages(schema)}
 Requirements:
 - Preserve all content, copy, and site structure exactly
 - Use only facts given here or on the original site; never invent testimonials, reviews, phone numbers, prices or claims
+- Name buttons for where they go, never "Click here", and leave out text like "Click the link below"
 - Use the brand colors throughout
 ${logoUrl ? '- Show the logo in the header, and use that same logo as the favicon\n' : ''}- Clean, modern design system with consistent spacing and typography
 - End the footer of every page with one small line: the copyright on the left and, on the right of the same line, "Website design by c0d3ster", with "c0d3ster" linking to https://c0d3ster.com in a new tab (stacked and centered on phones)
-- Fully responsive for mobile and desktop
+- Fully responsive for mobile and desktop, with readable text contrast (WCAG AA) and images sized for each screen
 - shadcn/ui components where appropriate`
 }
