@@ -19,6 +19,7 @@ export type {
 
 export { PLATFORM_CHROME_SELECTOR, compactHtml, decodeEntities, htmlToText } from './page-html.js'
 export { imageKey, isGraphicUrl } from './image-url.js'
+export { rootedSchema } from './rooted-schema.js'
 
 export { PageArchetype } from './page.js'
 export type { PageSchema } from './page.js'

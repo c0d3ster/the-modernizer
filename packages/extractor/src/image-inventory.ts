@@ -17,6 +17,8 @@ const ICON_HINT = /icon|favicon|sprite|badge|arrow|chevron|star|social|facebook|
 const NETWORK_HINT = /facebook|instagram|twitter|linkedin|youtube|tiktok|yelp|pinterest|nextdoor/i
 const NETWORK_LINK = /(^|\.)(facebook|fb|instagram|twitter|x|linkedin|youtube|youtu|tiktok|yelp|pinterest|nextdoor)\.(com|be|me)$/i
 const ICON_MAX_PX = 128
+// A CDN's resized copy says how big it is shown, not how big it is: gallery thumbnails are photos too
+const RESIZED_ICON_MAX_PX = 64
 const MAX_IMAGES = 60
 const HEADER_SCOPE = 'header, nav, [role=banner], [id*=header i], [class*=header i]'
 
@@ -106,7 +108,7 @@ const classify = (c: Candidate, url: string, headerImagesBefore: number): SiteIm
   if (c.inHeader && (c.linksHome || headerImagesBefore === 0) && !/\.svg(\?|$)/i.test(url) === !ICON_HINT.test(text)) return 'logo'
   if (/\.svg(\?|$)/i.test(url) || ICON_HINT.test(text)) return 'icon'
   const longest = Math.max(c.width ?? 0, c.height ?? 0)
-  if (longest > 0 && longest <= ICON_MAX_PX) return 'icon'
+  if (longest > 0 && longest <= (originalImageUrl(url) === url ? ICON_MAX_PX : RESIZED_ICON_MAX_PX)) return 'icon'
   return 'photo'
 }
 

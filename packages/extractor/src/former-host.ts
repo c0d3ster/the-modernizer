@@ -53,6 +53,8 @@ export const rehostLinks = (rootUrl: string, hosts: readonly string[]): LinkReho
         return b.orderUrl === undefined ? b : { ...b, orderUrl: link(b.orderUrl) }
       case 'pricing_table':
         return { ...b, tiers: b.tiers.map((tier) => (tier.ctaUrl === undefined ? tier : { ...tier, ctaUrl: link(tier.ctaUrl) })) }
+      case 'feature_grid':
+        return { ...b, features: b.features.map((feature) => (feature.url === undefined ? feature : { ...feature, url: link(feature.url) })) }
       case 'logo_cloud':
         return { ...b, logos: b.logos.map((logo) => (logo.url === undefined ? logo : { ...logo, url: link(logo.url) })) }
       case 'generic_section':

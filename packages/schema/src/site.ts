@@ -38,7 +38,7 @@ export interface SiteContact extends SiteFooterInfo {
   otherPhones?: { label?: string; number: string }[]
   /** Opening hours as the site lists them */
   hours?: string
-  /** Contractor or business license, as written ("License# 123") */
+  /** License and insurance line, as written ("License# 123", "Licensed & insured Class A contractor") */
   license?: string
   socialLinks?: { platform: string; url: string }[]
 }

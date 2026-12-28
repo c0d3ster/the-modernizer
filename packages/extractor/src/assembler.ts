@@ -20,6 +20,7 @@ import { describeImages } from './describe-images.js'
 import { chooseHeroImage } from './hero-choice.js'
 import { contactInfo, navItems, socialLinks } from './site-content.js'
 import { formerHosts, rehostLinks } from './former-host.js'
+import { withEveryPhoto } from './gallery-photos.js'
 import { tidyHomeBlocks, withoutGraphicBackgrounds } from './tidy-home.js'
 import { skippedContent } from './skipped-content.js'
 import type { CrawlResult } from '@modernizer/schema'
@@ -39,7 +40,7 @@ export interface ExtractOptions {
 }
 
 const classifyPage = async (title: string, html: string, index: number, total: number): Promise<ClassificationResult> => {
-  const rawBlocks = splitBlocks(html)
+  const rawBlocks = splitBlocks(html, title)
   console.log(`  page ${index + 1}/${total}: ${title} (${rawBlocks.length} blocks)`)
   const result = await classifyBlocks(title, rawBlocks)
   console.log(`    → ${result.archetype}, ${result.blocks.length} classified blocks`)
@@ -171,6 +172,7 @@ export const extract = async (
   if (home) home.blocks = tidyHomeBlocks(home.blocks, heroImageUrl)
   // Whatever band still has a graphic as its background goes without: a generator would crop it
   for (const page of pages) page.blocks = withoutGraphicBackgrounds(page.blocks, images)
+  for (const page of pages) if (page.archetype === PageArchetype.Gallery) page.blocks = withEveryPhoto(page.blocks, images.filter((image) => image.pageUrl === page.url))
 
   // Forms and embeds the pages had that the schema doesn't carry: the run reports them instead of losing them quietly
   const skipped = skippedContent(

@@ -60,7 +60,7 @@ Extract the following:
 2. tagline — the business's own slogan if it has one (optional). A call to action ("Contact us for a free estimate", "Call today") is not a slogan: omit it
 3. nav — the complete navigation tree as an array of { label, url, children? } objects. Resolve relative URLs against the root URL.
 4. brandColors — see color candidates below. For background, prefer a soft warm off-white (e.g. #f4f1ec) over pure #ffffff when the site uses a light page background.
-5. footer — the contact details found in the header or footer: address, email, the main phone (the office or general line), otherPhones for every further number with its label, hours (every day and time listed, as one line), and license (a contractor or business license number, as written)
+5. footer — the contact details found in the header or footer: address, email, the main phone (the office or general line), otherPhones for every further number with its label, hours (every day and time listed, as one line), and license (the license and insurance line as written, with its number if given, such as "Licensed & insured Class A contractor")
 
 RULES:
 - For nav URLs, always use absolute URLs.

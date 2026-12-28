@@ -24,6 +24,10 @@ describe('skippedContent', () => {
     expect(items).toEqual([{ kind: 'form', summary: 'Form with Your email', target: 'list.example-mail.com', pages: ['/'] }])
   })
 
+  it('reports a chat widget whose frame has no address yet', () => {
+    expect(skippedContent([page('/', '<iframe title="Wix Chat"></iframe>')], [])).toEqual([{ kind: 'embed', summary: 'Live chat', pages: ['/'] }])
+  })
+
   it('leaves out search boxes, comment boxes and the platform\'s own bars', () => {
     const html = `<form role="search"><input type="search" name="s"></form>
       <form id="commentform"><textarea aria-label="Comment"></textarea></form>

@@ -22,7 +22,15 @@ export interface FeatureGridBlock {
     title: string
     description: string
     iconUrl?: string
+    /** Photo shown across the top of the card */
+    imageUrl?: string
+    /** The photo is a graphic: shown whole, never cropped */
+    isGraphic?: boolean
+    /** Where the card leads */
+    url?: string
   }>
+  /** The cards are steps in order */
+  numbered?: boolean
 }
 
 export interface TestimonialBlock {
