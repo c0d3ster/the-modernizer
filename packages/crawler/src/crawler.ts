@@ -67,6 +67,8 @@ export const crawl = async (
           if (!result) return
 
           const { html, statusCode, finalUrl, fetchMethod } = result
+          // A dead link's error page is not part of the site
+          if (depth > 0 && (statusCode === 404 || statusCode === 410)) return
 
           // mark the canonical (post-redirect) URL visited too
           const normalizedFinal = normalizeUrl(finalUrl)

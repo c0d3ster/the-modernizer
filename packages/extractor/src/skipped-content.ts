@@ -97,6 +97,8 @@ const embedsOn = ($: CheerioAPI, pageUrl: string): Found[] =>
       // A lazy-loaded frame keeps its address in a data attribute until it scrolls into view
       const raw = [$(node).attr('src'), $(node).attr('data-src'), $(node).attr('data-lazy-src'), $(node).attr('data'), $(node).find('source[src]').attr('src')].find((value) => value && value.trim() && value.trim() !== 'about:blank')
       const src = resolve(raw, pageUrl)
+      // A chat widget's frame often gets its address from a script, so its title is all the HTML says
+      if (/\bchat\b/i.test($(node).attr('title') ?? '')) return [{ item: { kind: 'embed', summary: 'Live chat' }, page: pathOf(pageUrl), identity: 'chat' }]
       if (!src || !/^https?:$/.test(src.protocol) || NOT_CONTENT_HOST.test(src.host) || NOT_CONTENT_HOST.test(`${src.host}${src.pathname}`)) return []
       const summary = $(node).is('video') ? 'Video' : embedName(src)
       return [{ item: { kind: 'embed', summary, target: `${src.host}${src.pathname}` }, page: pathOf(pageUrl), identity: `${src.host}${src.pathname}${src.search}` }]

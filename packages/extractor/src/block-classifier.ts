@@ -1,4 +1,4 @@
-import { PageArchetype, contentBlockSchema, pageArchetypeSchema } from '@modernizer/schema'
+import { PageArchetype, contentBlockSchema, htmlToText, pageArchetypeSchema } from '@modernizer/schema'
 import type { ContentBlock } from '@modernizer/schema'
 import { z } from 'zod'
 
@@ -24,6 +24,42 @@ export interface ClassificationResult {
 // Splitting sections into several blocks makes the output long; a page that still runs past this
 // is classified in halves
 const CLASSIFY_MAX_TOKENS = 16_000
+
+/** Page builders keep a heading apart from the text, photos or cards under it, so it comes back as a text section of its own. */
+export const withHeadingsJoined = (blocks: readonly ContentBlock[]): ContentBlock[] =>
+  blocks.reduce<ContentBlock[]>((result, block) => {
+    const previous = result.at(-1)
+    const loose = previous?.type === 'text_section' && !previous.body.trim() ? previous.heading : undefined
+    const takesHeading = (block.type === 'text_section' && block.body.trim() !== '') || block.type === 'image_gallery' || block.type === 'feature_grid'
+    if (loose && takesHeading && !block.heading) return [...result.slice(0, -1), { ...block, heading: loose }]
+    return [...result, block]
+  }, [])
+
+const MAX_LINE = 160
+const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const OUTER_QUOTES = /^[\s"“”]+|[\s"“”]+$/g
+
+// "Click the button below to learn more": the words around a button that is now named for its page
+const POINTER = /(?:^|(?<=[.!?]\s))click (?:the|on|here)\b[^.!?]*\b(?:below|above|here|link|button)\b[^.!?]*[.!?]?\s*/gi
+const withoutPointer = (text: string): string => text.replace(POINTER, '').trim()
+
+/** Slips the prompt can't rule out: directions to a button, a heading repeated as its own text, and quotes that still wear their quotation marks. */
+const withoutSlips = (block: ContentBlock): ContentBlock => {
+  if (block.type === 'cta' && block.subheading) {
+    const { subheading, ...cta } = block
+    const kept = withoutPointer(subheading)
+    return { ...cta, ...(kept && { subheading: kept }) }
+  }
+  if ((block.type === 'text_section' || block.type === 'generic_section') && block.heading) {
+    const heading = plain(block.heading)
+    const body = plain(block.type === 'text_section' ? block.body : htmlToText(block.rawHtml))
+    if (body === heading) return { type: 'text_section', heading: block.heading, body: '' }
+    // "Your builder is a REALTOR" over "Your builder is a REALTOR in Virginia": the one line says it all
+    if (block.type === 'text_section' && body.startsWith(`${heading} `) && body.length <= MAX_LINE) return { type: 'text_section', body: block.body }
+  }
+  if (block.type === 'testimonial') return { ...block, testimonials: block.testimonials.map((t) => ({ ...t, quote: t.quote.replace(OUTER_QUOTES, '') })) }
+  return block
+}
 
 const genericOf = (rawBlocks: RawBlock[]): ContentBlock[] => rawBlocks.map((b) => ({ type: 'generic_section' as const, rawHtml: b.html }))
 
@@ -107,5 +143,5 @@ export const classifyBlocks = async (
     return typed.length ? typed : outputs
   })
 
-  return { archetype: validated.archetype, blocks }
+  return { archetype: validated.archetype, blocks: withHeadingsJoined(blocks.map(withoutSlips)) }
 }

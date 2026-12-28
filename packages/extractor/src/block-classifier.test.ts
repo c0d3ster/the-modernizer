@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { classifyBlocks } from './block-classifier.js'
+import { classifyBlocks, withHeadingsJoined } from './block-classifier.js'
 import { LlmTruncatedError, callLlmWithTool } from './llm-client.js'
 import type * as LlmClient from './llm-client.js'
 import { extractMetadata } from './metadata-extractor.js'
@@ -29,6 +29,47 @@ describe('classifyBlocks', () => {
     const { blocks } = await classifyBlocks('Home', RAW)
     expect(blocks.map((b) => b.type)).toEqual(['text_section', 'text_section', 'contact_info'])
     expect(blocks[1]).toEqual({ type: 'text_section', body: 'Serving amazing lattes.' })
+  })
+
+  it('joins a heading with the text that came back as its own section', async () => {
+    vi.mocked(callLlmWithTool).mockResolvedValue({
+      archetype: 'services',
+      blocks: [
+        { index: 0, type: 'text_section', heading: 'Keys to Your Home', body: '' },
+        { index: 1, type: 'text_section', body: 'The final step!' },
+      ],
+    })
+    const { blocks } = await classifyBlocks('Process', RAW)
+    expect(blocks).toEqual([{ type: 'text_section', heading: 'Keys to Your Home', body: 'The final step!' }])
+    const photos = { type: 'image_gallery' as const, images: [{ url: 'https://a.test/a.jpg' }] }
+    expect(withHeadingsJoined([{ type: 'text_section', heading: 'Our Remodels', body: '' }, photos])).toEqual([{ ...photos, heading: 'Our Remodels' }])
+  })
+
+  it('drops directions to a button but keeps what the business says', async () => {
+    vi.mocked(callLlmWithTool).mockResolvedValue({
+      archetype: 'home',
+      blocks: [
+        { index: 0, type: 'cta', heading: 'Build', subheading: 'Our process is simple. Click the button below to learn more.', ctaText: 'Our process', ctaUrl: '/process' },
+        { index: 1, type: 'cta', heading: 'Process', subheading: 'Click the link below to read how it works', ctaText: 'Our process', ctaUrl: '/process' },
+      ],
+    })
+    const { blocks } = await classifyBlocks('Home', RAW)
+    expect(blocks).toEqual([
+      { type: 'cta', heading: 'Build', subheading: 'Our process is simple.', ctaText: 'Our process', ctaUrl: '/process' },
+      { type: 'cta', heading: 'Process', ctaText: 'Our process', ctaUrl: '/process' },
+    ])
+  })
+
+  it('drops a body that repeats its heading and the marks around a quote', async () => {
+    vi.mocked(callLlmWithTool).mockResolvedValue({
+      archetype: 'home',
+      blocks: [
+        { index: 0, type: 'generic_section', heading: 'Welcome Hello there.' },
+        { index: 1, type: 'testimonial', testimonials: [{ quote: '" So "easy" to build!"', author: 'Nick' }] },
+      ],
+    })
+    const { blocks } = await classifyBlocks('Home', RAW)
+    expect(blocks).toEqual([{ type: 'text_section', heading: 'Welcome Hello there.', body: '' }, { type: 'testimonial', testimonials: [{ quote: 'So "easy" to build!', author: 'Nick' }] }])
   })
 
   it('keeps a skipped input block as a generic section instead of dropping the page', async () => {

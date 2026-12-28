@@ -30,8 +30,12 @@ export const featureGridBlockSchema = z.object({
       title: z.string(),
       description: z.string(),
       iconUrl: z.string().optional(),
+      imageUrl: z.string().optional(),
+      isGraphic: z.boolean().optional(),
+      url: z.string().optional(),
     })
   ),
+  numbered: z.boolean().optional(),
 })
 
 export const testimonialBlockSchema = z.object({
