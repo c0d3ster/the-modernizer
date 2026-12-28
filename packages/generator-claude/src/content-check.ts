@@ -77,7 +77,7 @@ const navLabels = (items: readonly NavItem[]): string[] => items.flatMap(({ labe
 /** Everything the original site says, in a form generated text can be checked against. */
 export const siteFacts = (schema: SiteSchema): SiteFacts => {
   // The navbar must show every nav label, and alt text is part of the site's own words
-  const raw = stringsOf([schema.siteName, schema.tagline, navLabels(schema.nav), schema.footer, schema.footer?.license && 'licensed', (schema.images ?? []).map((i) => [i.description, i.alt]), schema.pages.map(({ title, metaDescription, blocks }) => ({ title, metaDescription, blocks }))])
+  const raw = stringsOf([schema.siteName, schema.tagline, navLabels(schema.nav), schema.footer, /\d/.test(schema.footer?.license ?? '') && 'licensed', (schema.images ?? []).map((i) => [i.description, i.alt]), schema.pages.map(({ title, metaDescription, blocks }) => ({ title, metaDescription, blocks }))])
   const strings = raw.map((s) => (s.includes('<') ? htmlToText(s) : s))
   return {
     text: ` ${strings.map(normalize).join(' ')} `,
@@ -312,6 +312,7 @@ const CLAIMS: readonly { said: RegExp; backedBy: RegExp; label: string; /** Word
   },
   { said: /\bup ?front pric/, backedBy: /\bup ?front\b|\btransparent pric/, label: 'upfront pricing' },
   { said: /\bsame day\b/, backedBy: /\bsame day\b/, label: 'same-day service' },
+  { said: /\bin house\b/, backedBy: /\bin house\b/, label: 'in-house work' },
   { said: /\bfinancing\b/, backedBy: /\bfinanc/, label: 'financing' },
 ]
 

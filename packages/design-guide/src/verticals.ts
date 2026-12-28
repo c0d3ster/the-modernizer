@@ -47,6 +47,8 @@ export interface VerticalProfile {
   primaryAction: { kind: PrimaryActionKind; label: string }
   // Show the phone number as a tap-to-call button in the header
   headerPhone: boolean
+  // Small labels above section headings: they suit softer brands, but only slow down a trade's direct pages
+  sectionLabels: boolean
   // What visitors look for first, in the order the home page should answer it
   homeSections: readonly string[]
   trustSignals: readonly string[]
@@ -86,6 +88,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'book', label: 'Book an appointment' },
     headerPhone: true,
+    sectionLabels: true,
     homeSections: ['Who they are and who they care for', 'Services as linked cards', 'New patients: what to expect, insurance and financing', 'Meet the doctor and team', 'Reviews', 'Location, hours and booking'],
     trustSignals: ['Google rating and review count', 'Accepted insurance and financing (CareCredit, Cherry, Sunbit)', 'Years in practice and credentials', 'Languages spoken'],
     imagery: 'Real photos of the office, the doctor and team, and smiling patients. Keep faces in frame on phones. Avoid stock models with perfect teeth and clinical close-ups of tools.',
@@ -108,7 +111,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
   },
   'home-services': {
     id: 'home-services',
-    label: 'Home services (plumbing, HVAC, handyman, electrical)',
+    label: 'Home services and construction (plumbing, HVAC, electrical, builders, remodelers)',
     character: 'Bold, dependable and quick to act. A homeowner with a problem should see who comes out, that they are trusted locally, and how to get help now.',
     theme: {
       headingFont: font('Montserrat'),
@@ -127,11 +130,12 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     hero: {
       variant: 'overlay',
-      guidance: 'Full-bleed photo of the crew, trucks or work in progress with a strong dark gradient. A short, heavy uppercase headline, one line on years in business and service area, and the Google rating badge if the content gives one{heroAction}.',
+      guidance: 'Full-bleed photo of the crew, trucks or work in progress with a strong dark gradient. The license or insurance line, when the site states one, in small bold capitals right above a short, heavy uppercase headline. One line on years in business and service area, and the Google rating badge if the content gives one{heroAction}.',
     },
     primaryAction: { kind: 'schedule', label: 'Schedule service' },
     headerPhone: true,
-    homeSections: ['What they fix and where they work', 'Service categories as linked cards (heating, cooling, plumbing, drains)', 'Why choose them, using only reasons the content gives', 'Reviews', 'Service area', 'Closing call to action: {action}'],
+    sectionLabels: false,
+    homeSections: ['What they fix or build, and where they work', 'Service categories as linked cards (heating and plumbing, or new builds and remodels)', 'Why choose them, using only reasons the content gives', 'Reviews', 'Service area', 'Closing call to action: {action}'],
     trustSignals: ['Google rating and review count', 'License number', 'Insured or bonded', 'Years in business and local ownership', '24/7 or emergency service', 'Financing and guarantees'],
     imagery: 'Real technicians, branded trucks and finished work. Avoid cheesy staged stock and photos of the sign.',
     tone: 'Direct and confident. Short sentences and concrete facts from the content, no fluff and no promises the site does not make.',
@@ -175,6 +179,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'reserve', label: 'Make a reservation' },
     headerPhone: false,
+    sectionLabels: true,
     homeSections: ['A short welcome: the food and the place', 'Menu highlights with photos, linking to the full menu', 'Hours and location', 'Events or private dining', 'Closing call to action: {action}'],
     trustSignals: ['Hours, address and parking right up front', 'Press mentions and awards', 'Reviews'],
     imagery: 'Large, warm, close-up food photography and the real dining room. Never clip-art, paper plates or textured wood backdrops.',
@@ -220,6 +225,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'order', label: 'Order online' },
     headerPhone: false,
+    sectionLabels: true,
     homeSections: ['What they serve and what makes them different', 'Menu highlights as rounded photo cards', 'Locations and hours', 'Community and events', 'Closing call to action: {action}'],
     trustSignals: ['Locally roasted or baked in house', 'Hours and locations', 'Reviews'],
     imagery: 'Real drinks, pastries, the counter and customers, in rounded frames. Playful brand touches (a mascot line drawing, small icons) are welcome.',
@@ -260,6 +266,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'estimate', label: 'Get an estimate' },
     headerPhone: true,
+    sectionLabels: false,
     homeSections: ['What they repair and for whom (collision, paint, mechanical)', 'Services as linked cards', 'Insurance claims: which insurers they work with and how it works', 'Certifications, warranty and years in business', 'Before-and-after work', 'Reviews', 'Location and hours', 'Closing call to action: {action}'],
     trustSignals: ['Google rating and review count', 'Manufacturer and I-CAR certifications', 'Lifetime or written warranty', 'Works with all insurance companies', 'Years in business and local ownership'],
     imagery: 'Real before-and-after repairs, the shop and the technicians. Avoid glossy stock sports cars and dealership showroom photos.',
@@ -303,6 +310,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'book', label: 'Book an appointment' },
     headerPhone: true,
+    sectionLabels: true,
     homeSections: ['Who they help and the conditions they treat', 'Services and techniques as linked cards', 'What to expect at the first visit, including any new-patient offer', 'Meet the doctor', 'Reviews', 'Insurance, location and booking'],
     trustSignals: ['Google rating and review count', 'Doctor credentials and years in practice', 'Accepted insurance', 'New-patient offer'],
     imagery: 'The real doctor and clinic, patients mid-treatment, active people. Avoid skeleton models, x-ray close-ups and stock spines.',
@@ -344,6 +352,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'consult', label: 'Request a consultation' },
     headerPhone: true,
+    sectionLabels: true,
     homeSections: ['Who they help and the case types they take', 'Practice areas as linked cards', 'Results: verdicts and settlements, if the site lists them', 'Meet the attorneys', 'How it works: consultation and fees, as the content states them', 'Reviews', 'Contact details', 'Closing call to action: {action}'],
     trustSignals: ['Case results and amounts recovered', 'Years in practice and bar memberships', 'Awards and ratings (Super Lawyers, Avvo, Martindale)', 'No fee unless they win', 'Google rating and review count'],
     imagery: 'Real attorney portraits and the office. Avoid gavels, scales of justice, handshakes and courthouse stock.',
@@ -385,6 +394,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'book', label: 'Book a visit' },
     headerPhone: true,
+    sectionLabels: true,
     homeSections: ['Who they care for (dogs, cats, exotics) and what makes them different', 'Services as linked cards (wellness, surgery, dental, urgent care)', 'New clients: what to expect, forms', 'Meet the vets and team', 'Reviews', 'Hours, location and emergency information'],
     trustSignals: ['Google rating and review count', 'AAHA accreditation or Fear Free certification', 'Years caring for local pets', 'Emergency or after-hours availability'],
     imagery: 'Real staff with real patients, the clinic and happy pets. Avoid clinical close-ups of procedures and generic stock puppies.',
@@ -426,6 +436,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'estimate', label: 'Get an estimate' },
     headerPhone: true,
+    sectionLabels: false,
     homeSections: ['What they do and where (lawn care, design and install, hardscaping, tree work, seasonal)', 'Services as linked cards with a photo each', 'Project gallery of their own work, before and after where possible', 'Service area towns', 'How an estimate works and seasonal or maintenance plans', 'Reviews', 'Contact details', 'Closing call to action: {action}'],
     trustSignals: ['Google rating and review count', 'License number', 'Insured or bonded', 'Years in business and local ownership', 'Certifications (e.g. ICPI for pavers, ISA arborist)', 'Satisfaction guarantee'],
     imagery: 'Their own finished projects: yards, patios, walls, plantings and the crew at work, in natural daylight. Avoid stock photos of manicured estates and generic grass close-ups.',
@@ -469,6 +480,7 @@ export const VERTICAL_PROFILES: Readonly<Record<VerticalId, VerticalProfile>> = 
     },
     primaryAction: { kind: 'contact', label: 'Get in touch' },
     headerPhone: true,
+    sectionLabels: true,
     homeSections: ['What they do and for whom', 'Services', 'Why choose them', 'Reviews', 'Contact'],
     trustSignals: ['Reviews', 'Years in business', 'Credentials'],
     imagery: 'Real photos of the people, place and work.',

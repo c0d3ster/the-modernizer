@@ -1,7 +1,7 @@
 import { compactHtml, imageKey } from '@modernizer/schema'
 import type { ContentBlock, MenuBlock, PageSchema, SiteSchema } from '@modernizer/schema'
 import type { PromptParts } from '../llm-client.js'
-import { verticalOf } from '@modernizer/design-guide'
+import { profileFor, verticalOf } from '@modernizer/design-guide'
 import { isHomePage, routePathToFilePath, urlToRoutePath } from '../route-utils.js'
 import { menuCategoryLinks } from '@modernizer/ui/menu-labels'
 import { mainActionOf } from '../main-action.js'
@@ -11,7 +11,7 @@ import { menuFavorites, type MenuFavorites } from '../menu-favorites.js'
 // Inner pages are reached from the menu, so the visitor already knows where they are: a full
 // photo hero there only pushes the content they came for below the first screen.
 export const INNER_PAGE_HEADER_RULE =
-  'Open with the provided `PageHeader` (eyebrow, title, one-line subtitle). Never write your own title band, wrap this one or add a background, gradient or photo to it: it must be identical on every page. The page\'s own content must start on the first screen.'
+  'Open with the provided `PageHeader` (title, one-line subtitle). Never write your own title band, wrap this one or add a background, gradient or photo to it: it must be identical on every page. The page\'s own content must start on the first screen.'
 
 // A menu page is a tool: people open it to see items and prices, not to read a header
 export const MENU_PAGE_RULE =
@@ -34,6 +34,11 @@ const PHOTO_RULE = 'Never place two photo-only grids on the page, and do not lab
 // order in its own Design Direction
 export const HEADLINE_RULE =
   'The h1 says what the business does and where, or uses its own slogan. Never make a call to action the headline ("Contact us", "Call today", "Get a free estimate"); that is the button\'s job. Never point to something this site does not have, such as "contact us below" or "fill out the form" with no form under it.'
+
+const LABEL_RULE =
+  'Put every label above a heading in the provided `<Eyebrow>` (or `PageHeader`\'s `eyebrow`), never a Badge or your own styled text. Eyebrows name the section ("About us", "Visit us"), never the business name, and never repeat words of the heading under them ("Photos" over "Gallery", not "Gallery" over "Gallery"); leave the eyebrow out if it would add nothing.'
+export const NO_LABEL_RULE =
+  'No labels above headings on this site: never use `<Eyebrow>` or pass `eyebrow` to `PageHeader`. Only a license line in the home hero may sit above a heading, as plain bold capitals with no pill or badge.'
 
 const homeOrderRule = (favorites: MenuFavorites | undefined, sellsFood: boolean): string =>
   sellsFood || favorites
@@ -98,7 +103,8 @@ ${formatPagePhotos(schema, page)}${favorites ? `\n${formatFavorites(favorites)}\
 - If a \`hero\` block has a \`backgroundImageUrl\`, ${isHome ? 'render it as a full-bleed background via `next/image` (`fill` + `object-cover`), not just a color' : 'do not use it behind the page header; place it in a section below if it fits'}
 ${isHome ? `- ${homeOrderRule(favorites, sellsFood)}\n- ${HEADLINE_RULE}` : `- ${INNER_PAGE_HEADER_RULE}`}
 ${menu ? `- ${isHome ? HOME_MENU_RULE : MENU_PAGE_RULE}\n${formatCategoryLinks(menu, isHome ? 'Category ids and names' : 'Pass exactly this to MenuCategoryNav')}\n` : ''}${mainAction ? `- The header already shows the main action ("${mainAction.text}", linking to ${mainAction.url}). Always use that exact link. On this page use it as a primary button ${isHome ? 'at most twice (the hero and the closing call-to-action section)' : 'at most once, in the closing section'}; never swap in another action the site does not offer (such as reservations)\n` : ''}- Link onward with a secondary button only from a section that previews another page (menu favorites to "See the full menu", a few photos to "See the full gallery"). A page that previews nothing needs no such button; the header already links everywhere
-- Put every label above a heading in the provided \`<Eyebrow>\`, never a Badge or your own styled text. Eyebrows name the section ("About us", "Visit us"), never the business name, and never repeat words of the heading under them ("Photos" over "Gallery", not "Gallery" over "Gallery"); leave the eyebrow out if it would add nothing. Rewrite headings that the old site set in ALL CAPS in normal sentence or title case
+- ${profileFor(verticalOf(schema)).sectionLabels ? LABEL_RULE : NO_LABEL_RULE} Rewrite headings that the old site set in ALL CAPS in normal sentence or title case
+- A portrait shows the whole head: a frame close to the photo's shape, or \`object-cover object-top\`
 - Photos (never graphics) that are already cut out (circular or transparent PNGs) go in without a card frame, ring or border: crop them to a circle with \`rounded-full\` and a soft shadow instead
 
 - Show every image of an \`image_gallery\` block with its caption, grouped under a heading per project when captions repeat${isHome || !schema.heroImageUrl ? '' : ' (except the home hero photo, which is the home page\'s alone: leave it out of the gallery here)'}
