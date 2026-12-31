@@ -20,11 +20,24 @@ const SKIPPED_DIRS = new Set(['node_modules', 'out', 'public', 'dist'])
 const SKIPPED_FILES = new Set([RESULTS_FILE, 'package.json', 'package-lock.json'])
 
 const WIX_MEDIA = 'https://static.wixstatic.com/media/'
-const IMAGE_URL = /https?:\/\/[^\s"'`<>()\\]+?\.(?:jpe?g|png|webp|gif)(?:[/?][^\s"'`<>()\\]*)?(?=["'`)\s])/gi
-// Generated galleries can keep only the file name and add the host in code
-const BARE_WIX_FILE = /(?<=["'`])[\w.-]+~mv2[\w.-]*\.(?:jpe?g|png|webp|gif)(?=["'`])/gi
+const EXTENSION = String.raw`\.(?:jpe?g|png|webp|gif)`
+// No $ or braces: an address built from a template isn't one image
+const IMAGE_URL = new RegExp(String.raw`https?:\/\/[^\s"'\`<>()\\\${}]+?${EXTENSION}(?:[/?][^\s"'\`<>()\\\${}]*)?(?=["'\`)\s])`, 'gi')
+// Generated galleries can keep only the file name and add the host in code. Wix names are 32 hex
+// characters, usually with an owner id before and ~mv2 after.
+const BARE_WIX_FILE = new RegExp(
+  String.raw`(?<=["'\`])(?:[\w-]+~mv2[\w.-]*|(?:[0-9a-f]{6}_)?[0-9a-f]{32})${EXTENSION}(?=["'\`])`,
+  'gi'
+)
+// The host those names are joined to, with or without its last slash
+const WIX_HOST = /https?:\/\/static\.wixstatic\.com\/media(\/?)(?=["'`]|\$\{)/g
+// A name joined to a Wix resize path, which the copies don't have
+const RESIZED_TEMPLATE = /\$\{[^}]*\}\/v1\/(?:fit|fill|crop)\//
+// Images this command can't copy, so the summary can name them
+const OTHER_IMAGE = /https?:\/\/[^\s"'`<>\\]+?\.(?:svg|avif)(?=["'`)\s?])|(?<=\bsrc=\{?["'`])https?:\/\/[^"'`]+(?=["'`])/gi
 // The alt text right after an image: 'file', 'alt' or src: "file", alt: "alt" or src="file" alt="alt"
 const FOLLOWING_ALT = /^["'`]\s*,?\s*(?:alt\s*[:=]\s*)?\{?(["'])((?:(?!\1).)+)\1/
+const LOOKS_LIKE_IMAGE = new RegExp(`^https?:|${EXTENSION}$`, 'i')
 
 export interface SiteImage {
   // The text in the source, replaced by the copy's address
@@ -39,21 +52,32 @@ const resultSchema = z.object({
   error: z.string().optional(),
 })
 const responseSchema = z.object({ results: z.array(resultSchema) })
+const savedSchema = z.record(z.string(), z.string())
+
+const isBareName = (token: string): boolean => !/^https?:/i.test(token)
+
+const folderOf = (url: string): string => url.slice(0, url.lastIndexOf('/') + 1)
 
 // Wix originals run to 20MB and c0d3ster takes up to 5MB. PNGs barely compress, so they go smaller.
 const downloadUrl = (token: string): string => {
-  const wixFile = token.startsWith('http') ? token.split(WIX_MEDIA)[1]?.split(/[/?]/)[0] : token
-  if (!wixFile) return token
-  const size = /\.png$/i.test(wixFile) ? 1600 : 2400
-  return `${WIX_MEDIA}${wixFile}/v1/fit/w_${size},h_${size},q_85/${wixFile}`
+  const wixPath = isBareName(token) ? token : /^https?:\/\/static\.wixstatic\.com\/media\/(.+)$/i.exec(token)?.[1]
+  // JSX attributes can hold HTML entities
+  if (!wixPath) return token.replaceAll('&amp;', '&')
+  const file = wixPath.split(/[/?]/)[0] ?? wixPath
+  const crop = /\/v1\/(crop\/[^/]+\/)/.exec(wixPath)?.[1] ?? ''
+  const size = /\.png$/i.test(file) ? 1600 : 2400
+  return `${WIX_MEDIA}${file}/v1/${crop}fit/w_${size},h_${size},q_85/${file}`
 }
 
-export const findImages = (sources: string[]): SiteImage[] => {
+// ownFolders: where earlier copies live, so a second run doesn't copy the copies
+export const findImages = (sources: string[], ownFolders: ReadonlySet<string> = new Set()): SiteImage[] => {
   const images = new Map<string, SiteImage>()
   for (const source of sources) {
     for (const match of [...source.matchAll(IMAGE_URL), ...source.matchAll(BARE_WIX_FILE)]) {
       const [token] = match
-      const caption = FOLLOWING_ALT.exec(source.slice(match.index + token.length))?.[2]
+      if (ownFolders.has(folderOf(token))) continue
+      const text = FOLLOWING_ALT.exec(source.slice(match.index + token.length))?.[2]
+      const caption = text && !LOOKS_LIKE_IMAGE.test(text) ? text : undefined
       const known = images.get(token)
       if (!known) images.set(token, { token, url: downloadUrl(token), ...(caption && { caption }) })
       else if (!known.caption && caption) known.caption = caption
@@ -62,18 +86,45 @@ export const findImages = (sources: string[]): SiteImage[] => {
   return [...images.values()]
 }
 
-export const rewriteSource = (source: string, copies: ReadonlyMap<string, string>): string => {
-  // One pass, so a replacement is never matched again
-  const swapped = source.replace(IMAGE_URL, (token) => copies.get(token) ?? token)
-  let folder: string | undefined
-  const renamed = swapped.replace(BARE_WIX_FILE, (token) => {
-    const copy = copies.get(token)
-    if (!copy) return token
-    folder = copy.slice(0, copy.lastIndexOf('/') + 1)
-    return copy.slice(folder.length)
+const findSkipped = (sources: string[], ownFolders: ReadonlySet<string>): string[] => {
+  const moved = new Set(findImages(sources).map(({ token }) => token))
+  const others = sources.flatMap((source) => [...source.matchAll(OTHER_IMAGE)].map(([url]) => url))
+  return [...new Set(others)].filter((url) => !moved.has(url) && !ownFolders.has(folderOf(url)))
+}
+
+interface Rewrite {
+  sources: string[]
+  // Why the bare gallery names were left on the old host
+  galleryNote?: string
+}
+
+/**
+ * Points every source at the copies. Bare names only work together with the host they are joined
+ * to, which can be in another file, so the names and the host change across the site or not at all.
+ */
+export const rewriteSources = (sources: string[], copies: ReadonlyMap<string, string>): Rewrite => {
+  const rewritten = sources.map((source) => source.replace(IMAGE_URL, (token) => copies.get(token) ?? token))
+  const names = new Set(sources.flatMap((source) => [...source.matchAll(BARE_WIX_FILE)].map(([name]) => name)))
+  const [firstName] = names
+  if (!firstName) return { sources: rewritten }
+
+  const missing = [...names].filter((name) => !copies.has(name))
+  const leave = (reason: string): Rewrite => ({
+    sources: rewritten,
+    galleryNote: `Gallery photos still load from Wix: ${reason}`,
   })
-  // The host those bare names are joined to
-  return folder ? renamed.replace(/https:\/\/static\.wixstatic\.com\/media\/(?=["'`$])/g, folder) : renamed
+  if (missing.length > 0) return leave(`${missing.length} of ${names.size} could not be copied (${missing.join(', ')})`)
+  if (!sources.some((source) => source.match(WIX_HOST))) return leave('the Wix address they are joined to was not found')
+  if (sources.some((source) => RESIZED_TEMPLATE.test(source))) return leave('the code adds a Wix resize path to their names')
+
+  const folder = folderOf(copies.get(firstName) ?? '')
+  return {
+    sources: rewritten.map((source) =>
+      source
+        .replace(BARE_WIX_FILE, (name) => copies.get(name)?.slice(folder.length) ?? name)
+        .replace(WIX_HOST, (_host, slash: string) => (slash ? folder : folder.slice(0, -1)))
+    ),
+  }
 }
 
 const listSources = async (dir: string): Promise<string[]> => {
@@ -88,6 +139,15 @@ const listSources = async (dir: string): Promise<string[]> => {
     })
   )
   return nested.flat()
+}
+
+const readSaved = async (file: string): Promise<Record<string, string>> => {
+  try {
+    return savedSchema.parse(JSON.parse(await readFile(file, 'utf-8')))
+  } catch (err) {
+    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return {}
+    throw err
+  }
 }
 
 interface PushImagesOptions {
@@ -108,11 +168,17 @@ export const pushImages = async ({
   fetchImpl = fetch,
 }: PushImagesOptions): Promise<string> => {
   const files = await Promise.all((await listSources(dir)).map(async (file) => ({ file, text: await readFile(file, 'utf-8') })))
-  const images = findImages(files.map(({ text }) => text))
+  const sources = files.map(({ text }) => text)
+  const resultsPath = path.join(dir, RESULTS_FILE)
+  const saved = await readSaved(resultsPath)
+  const ownFolders = new Set(Object.values(saved).map(folderOf))
+  const images = findImages(sources, ownFolders)
+  const skipped = findSkipped(sources, ownFolders)
+  const skippedNote = skipped.length ? `\nNot moved, copy these by hand:\n${skipped.join('\n')}` : ''
   // Two sizes of one photo share a download
   const unique = [...new Map(images.map((image) => [image.url, image])).values()]
-  if (unique.length === 0) return `No remote images in ${dir}`
-  if (dryRun) return [`${unique.length} images would be sent:`, ...unique.map(({ url }) => url)].join('\n')
+  if (unique.length === 0) return `No remote images to copy in ${dir}${skippedNote}`
+  if (dryRun) return `${[`${unique.length} images would be sent:`, ...unique.map(({ url }) => url)].join('\n')}${skippedNote}`
 
   const baseUrl = env['C0D3STER_URL']
   const token = env['DISCOVERY_INGEST_TOKEN']
@@ -145,8 +211,9 @@ export const pushImages = async ({
     console.log(`${Math.min(start + BATCH_SIZE, unique.length)}/${unique.length}`)
   }
 
-  await writeFile(path.join(dir, RESULTS_FILE), `${JSON.stringify(Object.fromEntries(copies), null, 2)}\n`)
-  const summary = `${copies.size} images copied, ${failures.length} failed${failures.length ? `:\n${failures.join('\n')}` : ''}`
+  // Kept across runs: after a rewrite this is the only record of the old addresses
+  await writeFile(resultsPath, `${JSON.stringify({ ...saved, ...Object.fromEntries(copies) }, null, 2)}\n`)
+  const summary = `${copies.size} images copied, ${failures.length} failed${failures.length ? `:\n${failures.join('\n')}` : ''}${skippedNote}`
   if (!rewrite) return summary
 
   // Failed images keep their old address, so the site still shows them
@@ -156,18 +223,19 @@ export const pushImages = async ({
       return copy ? [[text, copy] as const] : []
     })
   )
-  // Bare names and their host change together, so one failure would break the rest
-  const failedBareName = images.some(({ token: text, url }) => !text.startsWith('http') && !copies.has(url))
-  if (failedBareName) throw new Error(`${summary}\nNothing was rewritten: a gallery image failed. Run it again.`)
-
+  const result = rewriteSources(sources, byToken)
   let changed = 0
-  for (const { file, text } of files) {
-    const next = rewriteSource(text, byToken)
-    if (next === text) continue
+  for (const [index, { file, text }] of files.entries()) {
+    const next = result.sources[index]
+    if (next === undefined || next === text) continue
     await writeFile(file, next)
     changed += 1
   }
-  return `${summary}\n${changed} files now use the copies. Allow the new host in next.config if it lists image hosts.`
+  return [
+    summary,
+    `${changed} files now use the copies. Allow the new host in next.config if it lists image hosts.`,
+    ...(result.galleryNote ? [result.galleryNote] : []),
+  ].join('\n')
 }
 
 const program = new Command()
