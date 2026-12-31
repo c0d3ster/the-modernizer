@@ -1,23 +1,35 @@
 #!/usr/bin/env tsx
-// Moves a generated site's photos off the client's old host: sends every image URL in the site's
-// source to <C0D3STER_URL>/api/site-images, which copies them into c0d3ster's public bucket, then
-// with --rewrite points the source at the copies. Safe to run again: c0d3ster returns the first
-// copy of an image it already has. --dry-run only lists what would be sent.
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+// Takes a generated site's photos off the client's old host. Downloads every remote photo in the
+// source at web size, then points the source at the downloads: at <base-url>/<file> when the photos
+// will be hosted somewhere else, or at the site's own public/images. Works for any site and any
+// host. images.json lists each file with its old address and alt text, so other tools can import
+// the folder. Safe to run again: it only downloads what is missing. --dry-run lists the photos.
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { Command } from 'commander'
 import { z } from 'zod'
 
-export const IMAGES_ENDPOINT = '/api/site-images'
-export const RESULTS_FILE = 'site-images.json'
-export const BATCH_SIZE = 10
-const PUSH_TIMEOUT_MS = 90_000
+export const LIST_FILE = 'images.json'
+// Where photos go when they will be hosted outside the site
+export const HOSTED_DIR = 'site-images'
+const PUBLIC_DIR = path.join('public', 'images')
+const PUBLIC_URL = '/images'
+const CONCURRENCY = 8
+const DOWNLOAD_TIMEOUT_MS = 60_000
+
+const FILE_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+}
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.css', '.json'])
-const SKIPPED_DIRS = new Set(['node_modules', 'out', 'public', 'dist'])
-const SKIPPED_FILES = new Set([RESULTS_FILE, 'package.json', 'package-lock.json'])
+const SKIPPED_DIRS = new Set(['node_modules', 'out', 'public', 'dist', HOSTED_DIR])
+const SKIPPED_FILES = new Set([LIST_FILE, 'package.json', 'package-lock.json'])
 
 const WIX_MEDIA = 'https://static.wixstatic.com/media/'
 const EXTENSION = String.raw`\.(?:jpe?g|png|webp|gif)`
@@ -40,25 +52,20 @@ const FOLLOWING_ALT = /^["'`]\s*,?\s*(?:alt\s*[:=]\s*)?\{?(["'])((?:(?!\1).)+)\1
 const LOOKS_LIKE_IMAGE = new RegExp(`^https?:|${EXTENSION}$`, 'i')
 
 export interface SiteImage {
-  // The text in the source, replaced by the copy's address
+  // The text in the source, replaced by the download's address
   token: string
   url: string
-  caption?: string
+  alt?: string
 }
 
-const resultSchema = z.object({
-  url: z.string(),
-  publicUrl: z.string().url().optional(),
-  error: z.string().optional(),
-})
-const responseSchema = z.object({ results: z.array(resultSchema) })
-const savedSchema = z.record(z.string(), z.string())
+const listSchema = z.array(z.object({ file: z.string(), source: z.string(), alt: z.string().optional() }))
+export type ImageList = z.infer<typeof listSchema>
 
 const isBareName = (token: string): boolean => !/^https?:/i.test(token)
 
 const folderOf = (url: string): string => url.slice(0, url.lastIndexOf('/') + 1)
 
-// Wix originals run to 20MB and c0d3ster takes up to 5MB. PNGs barely compress, so they go smaller.
+// Wix originals run to 20MB and no page needs that. PNGs barely compress, so they go smaller.
 const downloadUrl = (token: string): string => {
   const wixPath = isBareName(token) ? token : /^https?:\/\/static\.wixstatic\.com\/media\/(.+)$/i.exec(token)?.[1]
   // JSX attributes can hold HTML entities
@@ -77,10 +84,10 @@ export const findImages = (sources: string[], ownFolders: ReadonlySet<string> = 
       const [token] = match
       if (ownFolders.has(folderOf(token))) continue
       const text = FOLLOWING_ALT.exec(source.slice(match.index + token.length))?.[2]
-      const caption = text && !LOOKS_LIKE_IMAGE.test(text) ? text : undefined
+      const alt = text && !LOOKS_LIKE_IMAGE.test(text) ? text : undefined
       const known = images.get(token)
-      if (!known) images.set(token, { token, url: downloadUrl(token), ...(caption && { caption }) })
-      else if (!known.caption && caption) known.caption = caption
+      if (!known) images.set(token, { token, url: downloadUrl(token), ...(alt && { alt }) })
+      else if (!known.alt && alt) known.alt = alt
     }
   }
   return [...images.values()]
@@ -141,89 +148,100 @@ const listSources = async (dir: string): Promise<string[]> => {
   return nested.flat()
 }
 
-const readSaved = async (file: string): Promise<Record<string, string>> => {
+const readList = async (file: string): Promise<ImageList> => {
   try {
-    return savedSchema.parse(JSON.parse(await readFile(file, 'utf-8')))
+    return listSchema.parse(JSON.parse(await readFile(file, 'utf-8')))
   } catch (err) {
-    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return {}
+    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return []
     throw err
   }
 }
 
-interface PushImagesOptions {
+const slug = (url: string): string => {
+  const name = new URL(url).pathname.split('/').pop() ?? ''
+  return (
+    name
+      .replace(/~mv2|\.[a-z]+$/gi, '')
+      .replace(/%[0-9a-f]{2}|[^a-z0-9]+/gi, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase()
+      .slice(0, 60) || 'image'
+  )
+}
+
+// The bytes are part of the name, so a changed photo gets a new address and can be cached for good
+const download = async (url: string, folder: string, fetchImpl: typeof fetch): Promise<string> => {
+  const response = await fetchImpl(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) })
+  if (!response.ok) throw new Error(`status ${response.status}`)
+  const type = response.headers.get('content-type')?.split(';')[0] ?? ''
+  const extension = FILE_EXTENSIONS[type]
+  if (!extension) throw new Error(`not a photo (${type || 'no content type'})`)
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  const file = `${slug(url)}-${createHash('sha256').update(bytes).digest('hex').slice(0, 8)}.${extension}`
+  await writeFile(path.join(folder, file), bytes)
+  return file
+}
+
+interface CollectImagesOptions {
   dir: string
-  projectRequestId: string
+  baseUrl?: string
   dryRun?: boolean
-  rewrite?: boolean
-  env?: Record<string, string | undefined>
   fetchImpl?: typeof fetch
 }
 
-export const pushImages = async ({
+export const collectImages = async ({
   dir,
-  projectRequestId,
+  baseUrl,
   dryRun = false,
-  rewrite = false,
-  env = process.env,
   fetchImpl = fetch,
-}: PushImagesOptions): Promise<string> => {
+}: CollectImagesOptions): Promise<string> => {
+  if (baseUrl !== undefined && !z.string().url().safeParse(baseUrl).success) {
+    throw new Error('--base-url must be a full address, e.g. https://media.example.com/my-site')
+  }
   const files = await Promise.all((await listSources(dir)).map(async (file) => ({ file, text: await readFile(file, 'utf-8') })))
   const sources = files.map(({ text }) => text)
-  const resultsPath = path.join(dir, RESULTS_FILE)
-  const saved = await readSaved(resultsPath)
-  const ownFolders = new Set(Object.values(saved).map(folderOf))
+  const address = `${(baseUrl ?? PUBLIC_URL).replace(/\/+$/, '')}/`
+  const ownFolders = new Set([address])
   const images = findImages(sources, ownFolders)
   const skipped = findSkipped(sources, ownFolders)
   const skippedNote = skipped.length ? `\nNot moved, copy these by hand:\n${skipped.join('\n')}` : ''
   // Two sizes of one photo share a download
   const unique = [...new Map(images.map((image) => [image.url, image])).values()]
-  if (unique.length === 0) return `No remote images to copy in ${dir}${skippedNote}`
-  if (dryRun) return `${[`${unique.length} images would be sent:`, ...unique.map(({ url }) => url)].join('\n')}${skippedNote}`
+  if (unique.length === 0) return `No remote photos to collect in ${dir}${skippedNote}`
+  if (dryRun) return `${[`${unique.length} photos would be downloaded:`, ...unique.map(({ url }) => url)].join('\n')}${skippedNote}`
 
-  const baseUrl = env['C0D3STER_URL']
-  const token = env['DISCOVERY_INGEST_TOKEN']
-  if (!baseUrl || !token) {
-    throw new Error('C0D3STER_URL and DISCOVERY_INGEST_TOKEN must be set (repo-root .env), or pass --dry-run')
-  }
+  const folder = path.join(dir, baseUrl ? HOSTED_DIR : PUBLIC_DIR)
+  // Not in public/, which is served to visitors
+  const listPath = path.join(baseUrl ? folder : dir, LIST_FILE)
+  await mkdir(folder, { recursive: true })
+  const list = await readList(listPath)
+  const downloaded = new Map(list.map(({ source, file }) => [source, file]))
 
-  const copies = new Map<string, string>()
+  const queue = unique.filter(({ url }) => !downloaded.has(url))
   const failures: string[] = []
-  for (let start = 0; start < unique.length; start += BATCH_SIZE) {
-    const batch = unique.slice(start, start + BATCH_SIZE)
-    const response = await fetchImpl(new URL(IMAGES_ENDPOINT, baseUrl), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        projectRequestId,
-        images: batch.map(({ url, caption }) => ({ url, ...(caption && { caption: caption.slice(0, 500) }) })),
-      }),
-      signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
-    })
-    if (!response.ok) {
-      throw new Error(
-        `c0d3ster returned ${response.status} after ${copies.size} images: ${(await response.text()).slice(0, 300)}. Run it again to continue.`
-      )
+  const worker = async (): Promise<void> => {
+    for (let image = queue.shift(); image; image = queue.shift()) {
+      const { url, alt } = image
+      try {
+        const file = await download(url, folder, fetchImpl)
+        downloaded.set(url, file)
+        list.push({ file, source: url, ...(alt && { alt }) })
+      } catch (err) {
+        failures.push(`${url}: ${err instanceof Error ? err.message : String(err)}`)
+      }
     }
-    for (const { url, publicUrl, error } of responseSchema.parse(await response.json()).results) {
-      if (publicUrl) copies.set(url, publicUrl)
-      else failures.push(`${url}: ${error ?? 'no address returned'}`)
-    }
-    console.log(`${Math.min(start + BATCH_SIZE, unique.length)}/${unique.length}`)
   }
+  await Promise.all(Array.from({ length: CONCURRENCY }, worker))
+  await writeFile(listPath, `${JSON.stringify(list, null, 2)}\n`)
 
-  // Kept across runs: after a rewrite this is the only record of the old addresses
-  await writeFile(resultsPath, `${JSON.stringify({ ...saved, ...Object.fromEntries(copies) }, null, 2)}\n`)
-  const summary = `${copies.size} images copied, ${failures.length} failed${failures.length ? `:\n${failures.join('\n')}` : ''}${skippedNote}`
-  if (!rewrite) return summary
-
-  // Failed images keep their old address, so the site still shows them
-  const byToken = new Map(
-    images.flatMap(({ token: text, url }) => {
-      const copy = copies.get(url)
-      return copy ? [[text, copy] as const] : []
+  // Failed photos keep their old address, so the site still shows them
+  const copies = new Map(
+    images.flatMap(({ token, url }) => {
+      const file = downloaded.get(url)
+      return file ? [[token, `${address}${file}`] as const] : []
     })
   )
-  const result = rewriteSources(sources, byToken)
+  const result = rewriteSources(sources, copies)
   let changed = 0
   for (const [index, { file, text }] of files.entries()) {
     const next = result.sources[index]
@@ -232,23 +250,24 @@ export const pushImages = async ({
     changed += 1
   }
   return [
-    summary,
-    `${changed} files now use the copies. Allow the new host in next.config if it lists image hosts.`,
+    `${unique.length - failures.length} photos in ${folder}, ${failures.length} failed${failures.length ? `:\n${failures.join('\n')}` : ''}`,
+    `${changed} files now use ${address}`,
+    ...(baseUrl
+      ? [`Upload the folder so its files load from ${address}, and allow that host in next.config if it lists image hosts.`]
+      : []),
     ...(result.galleryNote ? [result.galleryNote] : []),
-  ].join('\n')
+  ].join('\n') + skippedNote
 }
 
 const program = new Command()
-  .name('push-images')
-  .description("Copy a generated site's photos into c0d3ster")
+  .name('collect-images')
+  .description("Download a generated site's photos and point its source at them")
   .argument('<dir>', 'Generated site folder, e.g. .generated/rogue/claude')
-  .requiredOption('--request <id>', 'c0d3ster project request id')
-  .option('--rewrite', 'Point the source at the copies')
-  .option('--dry-run', 'List the images without sending them')
-  .action(async (dir: string, options: { request: string; rewrite?: boolean; dryRun?: boolean }) => {
+  .option('--base-url <url>', "Where the photos will be hosted (default: the site's own public/images)")
+  .option('--dry-run', 'List the photos without downloading them')
+  .action(async (dir: string, options: { baseUrl?: string; dryRun?: boolean }) => {
     try {
-      const { request, rewrite, dryRun } = options
-      console.log(await pushImages({ dir, projectRequestId: request, rewrite, dryRun }))
+      console.log(await collectImages({ dir, ...options }))
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err))
       process.exitCode = 1
