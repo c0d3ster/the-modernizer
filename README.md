@@ -205,8 +205,8 @@ Put keys in `.env` at the repo root; the CLIs load it automatically.
 | `ANTHROPIC_API_KEY` | `--claude`, extraction, visual scoring | Without it, visual scoring is skipped |
 | `PSI_API_KEY` | Candidate scoring | Google Cloud key with the PageSpeed Insights API enabled; free up to 25,000 queries/day |
 | `GOOGLE_PLACES_API_KEY` | `pnpm discover-candidates` without `--from-candidates` | Places API (New) |
-| `C0D3STER_URL` | `pnpm push-run`, `pnpm push-images` | Base URL of the c0d3ster site, e.g. `https://c0d3ster.com` |
-| `DISCOVERY_INGEST_TOKEN` | `pnpm push-run`, `pnpm push-images` | Bearer token c0d3ster's discovery routes accept |
+| `C0D3STER_URL` | `pnpm push-run` | Base URL of the c0d3ster site, e.g. `https://c0d3ster.com` |
+| `DISCOVERY_INGEST_TOKEN` | `pnpm push-run` | Bearer token c0d3ster's discovery routes accept |
 | `MODERNIZER_CHROMIUM_PATH` | Visual scoring | Only needed when Playwright's expected Chromium build isn't installed; `pnpm --filter @modernizer/discovery exec playwright install chromium` installs it |
 
 ## Packages
@@ -239,7 +239,7 @@ Run from `scripts/` with `node --env-file-if-exists=../.env --import tsx <script
 | Script | What it does |
 |---|---|
 | `discover-candidates.ts` (`pnpm discover-candidates`) | Market-discovery pipeline: Places search, filtering, scoring, CSV output |
-| `push-images.ts` (`pnpm push-images <dir> --request <id>`) | Copies a generated site's photos into c0d3ster's public bucket under a project request; `--rewrite` points the source at the copies, `--dry-run` lists them |
+| `collect-images.ts` (`pnpm collect-images <dir>`) | Downloads a generated site's remote photos and points its source at them: at the site's own `public/images`, or at `--base-url <url>` when they will be hosted elsewhere. `--dry-run` lists them |
 | `push-run.ts` (`pnpm push-run <dir>`) | Sends a run folder to c0d3ster as a `DiscoveryRunExport`; `--dry-run` writes `leads.json`, `--allow-partial` sends a run with failed queries |
 | `score-sites.ts` | Inspects and visually scores any list of `name=url` pairs, e.g. reference sites or generated sites served locally. Writes screenshots and scores under `--out` |
 | `eval-visual-score.ts` (`pnpm eval:visual`) | Runs the visual scorer over the hand-rated bench and reports agreement with the hand ratings |
