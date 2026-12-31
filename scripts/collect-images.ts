@@ -2,10 +2,10 @@
 // Takes a generated site's photos off the client's old host. Downloads every remote photo in the
 // source at web size, then points the source at the downloads: at <base-url>/<file> when the photos
 // will be hosted somewhere else, or at the site's own public/images. Works for any site and any
-// host. images.json lists each file with its old address and alt text, so other tools can import
-// the folder. Safe to run again: it only downloads what is missing. --dry-run lists the photos.
+// host. A hosted folder gets an images.json with each file's old address and alt text, so other
+// tools can import it. Safe to run again: it only downloads what is missing. --dry-run lists the photos.
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -13,6 +13,8 @@ import { Command } from 'commander'
 import { z } from 'zod'
 
 export const LIST_FILE = 'images.json'
+// What this command has downloaded, kept in the site folder between runs
+export const STATE_FILE = 'collected-images.json'
 // Where photos go when they will be hosted outside the site
 export const HOSTED_DIR = 'site-images'
 const PUBLIC_DIR = path.join('public', 'images')
@@ -20,16 +22,21 @@ const PUBLIC_URL = '/images'
 const CONCURRENCY = 8
 const DOWNLOAD_TIMEOUT_MS = 60_000
 
-const FILE_EXTENSIONS: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-}
-
-const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.css', '.json'])
+const SOURCE_EXTENSIONS = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.css',
+  '.scss',
+  '.json',
+  '.html',
+  '.md',
+  '.mdx',
+])
 const SKIPPED_DIRS = new Set(['node_modules', 'out', 'public', 'dist', HOSTED_DIR])
-const SKIPPED_FILES = new Set([LIST_FILE, 'package.json', 'package-lock.json'])
+const SKIPPED_FILES = new Set([STATE_FILE, 'package.json', 'package-lock.json'])
 
 const WIX_MEDIA = 'https://static.wixstatic.com/media/'
 const EXTENSION = String.raw`\.(?:jpe?g|png|webp|gif)`
@@ -43,12 +50,17 @@ const BARE_WIX_FILE = new RegExp(
 )
 // The host those names are joined to, with or without its last slash
 const WIX_HOST = /https?:\/\/static\.wixstatic\.com\/media(\/?)(?=["'`]|\$\{)/g
+// Any Wix file name that isn't part of an address, including kinds this command can't copy
+const ANY_WIX_NAME = /(?<=["'`])[\w.-]+~mv2[^"'`\s]*(?=["'`])/g
 // A name joined to a Wix resize path, which the copies don't have
-const RESIZED_TEMPLATE = /\$\{[^}]*\}\/v1\/(?:fit|fill|crop)\//
+const RESIZE_PATH = /(?:\}|["'`])\/v1\/(?:fit|fill|crop)\//
+// Code that checks for a Wix address first, like an image loader, leaves the copies alone
+const WIX_ONLY_CODE = /\b(?:includes|startsWith)\(\s*["'`][^"'`]*wixstatic/
 // Images this command can't copy, so the summary can name them
-const OTHER_IMAGE = /https?:\/\/[^\s"'`<>\\]+?\.(?:svg|avif)(?=["'`)\s?])|(?<=\bsrc=\{?["'`])https?:\/\/[^"'`]+(?=["'`])/gi
-// The alt text right after an image: 'file', 'alt' or src: "file", alt: "alt" or src="file" alt="alt"
-const FOLLOWING_ALT = /^["'`]\s*,?\s*(?:alt\s*[:=]\s*)?\{?(["'])((?:(?!\1).)+)\1/
+const OTHER_IMAGE =
+  /(?<=["'`(])https?:\/\/[^"'`\n]+?\.(?:jpe?g|png|webp|gif|svg|avif)\b[^"'`\n]*?(?=["'`]|\)\s*[;}])|(?<=\bsrc=\{?["'`])https?:\/\/[^"'`]+(?=["'`])/gi
+// The alt text right after an image: 'file', 'alt' or src: "file", alt: "alt" or "src": "file", "alt": "alt"
+const FOLLOWING_ALT = /^["'`]\s*,?\s*(?:["']?alt["']?\s*[:=]\s*)?\{?(["'])((?:\\.|(?!\1).)+)\1(?!\s*:)/
 const LOOKS_LIKE_IMAGE = new RegExp(`^https?:|${EXTENSION}$`, 'i')
 
 export interface SiteImage {
@@ -58,8 +70,14 @@ export interface SiteImage {
   alt?: string
 }
 
-const listSchema = z.array(z.object({ file: z.string(), source: z.string(), alt: z.string().optional() }))
-export type ImageList = z.infer<typeof listSchema>
+// url: the address the site was last pointed at for this photo
+const stateSchema = z.array(
+  z.object({ file: z.string(), source: z.string(), alt: z.string().optional(), url: z.string() })
+)
+type State = z.infer<typeof stateSchema>
+
+const decodeEntities = (text: string): string =>
+  text.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&apos;', "'").replaceAll('&amp;', '&')
 
 const isBareName = (token: string): boolean => !/^https?:/i.test(token)
 
@@ -69,7 +87,7 @@ const folderOf = (url: string): string => url.slice(0, url.lastIndexOf('/') + 1)
 const downloadUrl = (token: string): string => {
   const wixPath = isBareName(token) ? token : /^https?:\/\/static\.wixstatic\.com\/media\/(.+)$/i.exec(token)?.[1]
   // JSX attributes can hold HTML entities
-  if (!wixPath) return token.replaceAll('&amp;', '&')
+  if (!wixPath) return decodeEntities(token)
   const file = wixPath.split(/[/?]/)[0] ?? wixPath
   const crop = /\/v1\/(crop\/[^/]+\/)/.exec(wixPath)?.[1] ?? ''
   const size = /\.png$/i.test(file) ? 1600 : 2400
@@ -84,7 +102,8 @@ export const findImages = (sources: string[], ownFolders: ReadonlySet<string> = 
       const [token] = match
       if (ownFolders.has(folderOf(token))) continue
       const text = FOLLOWING_ALT.exec(source.slice(match.index + token.length))?.[2]
-      const alt = text && !LOOKS_LIKE_IMAGE.test(text) ? text : undefined
+      const alt =
+        text && !LOOKS_LIKE_IMAGE.test(text) ? decodeEntities(text.replace(/\\(.)/g, '$1')) : undefined
       const known = images.get(token)
       if (!known) images.set(token, { token, url: downloadUrl(token), ...(alt && { alt }) })
       else if (!known.alt && alt) known.alt = alt
@@ -93,8 +112,8 @@ export const findImages = (sources: string[], ownFolders: ReadonlySet<string> = 
   return [...images.values()]
 }
 
-const findSkipped = (sources: string[], ownFolders: ReadonlySet<string>): string[] => {
-  const moved = new Set(findImages(sources).map(({ token }) => token))
+const findSkipped = (sources: string[], images: SiteImage[], ownFolders: ReadonlySet<string>): string[] => {
+  const moved = new Set(images.map(({ token }) => token))
   const others = sources.flatMap((source) => [...source.matchAll(OTHER_IMAGE)].map(([url]) => url))
   return [...new Set(others)].filter((url) => !moved.has(url) && !ownFolders.has(folderOf(url)))
 }
@@ -115,22 +134,25 @@ export const rewriteSources = (sources: string[], copies: ReadonlyMap<string, st
   const [firstName] = names
   if (!firstName) return { sources: rewritten }
 
-  const missing = [...names].filter((name) => !copies.has(name))
+  const allNames = new Set(sources.flatMap((source) => [...source.matchAll(ANY_WIX_NAME)].map(([name]) => name)))
+  const missing = [...new Set([...names, ...allNames])].filter((name) => !copies.has(name))
   const leave = (reason: string): Rewrite => ({
     sources: rewritten,
     galleryNote: `Gallery photos still load from Wix: ${reason}`,
   })
-  if (missing.length > 0) return leave(`${missing.length} of ${names.size} could not be copied (${missing.join(', ')})`)
-  if (!sources.some((source) => source.match(WIX_HOST))) return leave('the Wix address they are joined to was not found')
-  if (sources.some((source) => RESIZED_TEMPLATE.test(source))) return leave('the code adds a Wix resize path to their names')
+  if (missing.length > 0) return leave(`${missing.length} could not be copied (${missing.join(', ')})`)
+  const isGalleryCode = (source: string): boolean => !WIX_ONLY_CODE.test(source)
+  const galleryCode = sources.filter(isGalleryCode)
+  if (!galleryCode.some((source) => source.match(WIX_HOST))) return leave('the Wix address they are joined to was not found')
+  if (galleryCode.some((source) => RESIZE_PATH.test(source))) return leave('the code adds a Wix resize path to their names')
 
   const folder = folderOf(copies.get(firstName) ?? '')
   return {
-    sources: rewritten.map((source) =>
-      source
-        .replace(BARE_WIX_FILE, (name) => copies.get(name)?.slice(folder.length) ?? name)
-        .replace(WIX_HOST, (_host, slash: string) => (slash ? folder : folder.slice(0, -1)))
-    ),
+    sources: rewritten.map((source) => {
+      const named = source.replace(BARE_WIX_FILE, (name) => copies.get(name)?.slice(folder.length) ?? name)
+      if (!isGalleryCode(source)) return named
+      return named.replace(WIX_HOST, (_host, slash: string) => (slash ? folder : folder.slice(0, -1)))
+    }),
   }
 }
 
@@ -148,13 +170,40 @@ const listSources = async (dir: string): Promise<string[]> => {
   return nested.flat()
 }
 
-const readList = async (file: string): Promise<ImageList> => {
-  try {
-    return listSchema.parse(JSON.parse(await readFile(file, 'utf-8')))
-  } catch (err) {
-    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return []
-    throw err
-  }
+const exists = (file: string): Promise<boolean> =>
+  access(file).then(
+    () => true,
+    () => false
+  )
+
+const readState = async (file: string): Promise<State> =>
+  (await exists(file)) ? stateSchema.parse(JSON.parse(await readFile(file, 'utf-8'))) : []
+
+// From the first bytes, since old servers mislabel files
+const photoExtension = (bytes: Uint8Array): string | null => {
+  const head = Buffer.from(bytes.subarray(0, 12)).toString('latin1')
+  if (head.startsWith('\xff\xd8\xff')) return 'jpg'
+  if (head.startsWith('\x89PNG')) return 'png'
+  if (head.startsWith('GIF8')) return 'gif'
+  return head.startsWith('RIFF') && head.endsWith('WEBP') ? 'webp' : null
+}
+
+// Points the source from where an earlier run put the photos to where they go now
+const moveAddress = (source: string, state: State, address: string): string => {
+  const moved = state.reduce((text, { url, file }) => text.replaceAll(url, `${address}${file}`), source)
+  const oldFolders = new Set(state.map(({ url }) => folderOf(url)).filter((folder) => folder !== address))
+  // A gallery keeps the folder in a string of its own
+  return [...oldFolders].reduce(
+    (text, folder) =>
+      ["'", '"', '`'].reduce(
+        (quoted, quote) =>
+          quoted
+            .replaceAll(`${quote}${folder}${quote}`, `${quote}${address}${quote}`)
+            .replaceAll(`${quote}${folder.slice(0, -1)}${quote}`, `${quote}${address.slice(0, -1)}${quote}`),
+        text
+      ),
+    moved
+  )
 }
 
 const slug = (url: string): string => {
@@ -173,10 +222,9 @@ const slug = (url: string): string => {
 const download = async (url: string, folder: string, fetchImpl: typeof fetch): Promise<string> => {
   const response = await fetchImpl(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) })
   if (!response.ok) throw new Error(`status ${response.status}`)
-  const type = response.headers.get('content-type')?.split(';')[0] ?? ''
-  const extension = FILE_EXTENSIONS[type]
-  if (!extension) throw new Error(`not a photo (${type || 'no content type'})`)
   const bytes = new Uint8Array(await response.arrayBuffer())
+  const extension = photoExtension(bytes)
+  if (!extension) throw new Error('not a JPG, PNG, WebP or GIF')
   const file = `${slug(url)}-${createHash('sha256').update(bytes).digest('hex').slice(0, 8)}.${extension}`
   await writeFile(path.join(folder, file), bytes)
   return file
@@ -195,68 +243,79 @@ export const collectImages = async ({
   dryRun = false,
   fetchImpl = fetch,
 }: CollectImagesOptions): Promise<string> => {
-  if (baseUrl !== undefined && !z.string().url().safeParse(baseUrl).success) {
+  if (baseUrl !== undefined && !/^https?:\/\/[^\s/]+/i.test(baseUrl)) {
     throw new Error('--base-url must be a full address, e.g. https://media.example.com/my-site')
   }
-  const files = await Promise.all((await listSources(dir)).map(async (file) => ({ file, text: await readFile(file, 'utf-8') })))
-  const sources = files.map(({ text }) => text)
   const address = `${(baseUrl ?? PUBLIC_URL).replace(/\/+$/, '')}/`
+  const statePath = path.join(dir, STATE_FILE)
+  const state = await readState(statePath)
+  const files = await Promise.all((await listSources(dir)).map(async (file) => ({ file, text: await readFile(file, 'utf-8') })))
+  const sources = files.map(({ text }) => moveAddress(text, state, address))
   const ownFolders = new Set([address])
   const images = findImages(sources, ownFolders)
-  const skipped = findSkipped(sources, ownFolders)
+  const skipped = findSkipped(sources, images, ownFolders)
   const skippedNote = skipped.length ? `\nNot moved, copy these by hand:\n${skipped.join('\n')}` : ''
-  // Two sizes of one photo share a download
-  const unique = [...new Map(images.map((image) => [image.url, image])).values()]
-  if (unique.length === 0) return `No remote photos to collect in ${dir}${skippedNote}`
-  if (dryRun) return `${[`${unique.length} photos would be downloaded:`, ...unique.map(({ url }) => url)].join('\n')}${skippedNote}`
 
   const folder = path.join(dir, baseUrl ? HOSTED_DIR : PUBLIC_DIR)
-  // Not in public/, which is served to visitors
-  const listPath = path.join(baseUrl ? folder : dir, LIST_FILE)
-  await mkdir(folder, { recursive: true })
-  const list = await readList(listPath)
-  const downloaded = new Map(list.map(({ source, file }) => [source, file]))
+  const kept = await Promise.all(state.map(async (entry) => ((await exists(path.join(folder, entry.file))) ? [entry] : [])))
+  const downloaded = new Map(kept.flat().map((entry) => [entry.source, entry]))
+  // Everything the site uses: photos from earlier runs, then new ones. Two sizes of one photo
+  // share a download, and the first alt text wins.
+  const wanted = new Map(state.map(({ source, alt }) => [source, alt]))
+  for (const { url, alt } of images) wanted.set(url, wanted.get(url) ?? alt)
+  const queue = [...wanted].filter(([url]) => !downloaded.has(url))
+  if (dryRun) return `${[`${queue.length} photos would be downloaded:`, ...queue.map(([url]) => url)].join('\n')}${skippedNote}`
+  if (wanted.size === 0) return `No remote photos to collect in ${dir}${skippedNote}`
 
-  const queue = unique.filter(({ url }) => !downloaded.has(url))
+  await mkdir(folder, { recursive: true })
   const failures: string[] = []
   const worker = async (): Promise<void> => {
-    for (let image = queue.shift(); image; image = queue.shift()) {
-      const { url, alt } = image
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [source, alt] = next
       try {
-        const file = await download(url, folder, fetchImpl)
-        downloaded.set(url, file)
-        list.push({ file, source: url, ...(alt && { alt }) })
+        const file = await download(source, folder, fetchImpl)
+        downloaded.set(source, { file, source, url: `${address}${file}`, ...(alt && { alt }) })
       } catch (err) {
-        failures.push(`${url}: ${err instanceof Error ? err.message : String(err)}`)
+        failures.push(`${source}: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, worker))
-  await writeFile(listPath, `${JSON.stringify(list, null, 2)}\n`)
 
   // Failed photos keep their old address, so the site still shows them
   const copies = new Map(
     images.flatMap(({ token, url }) => {
-      const file = downloaded.get(url)
-      return file ? [[token, `${address}${file}`] as const] : []
+      const entry = downloaded.get(url)
+      return entry ? [[token, `${address}${entry.file}`] as const] : []
     })
   )
   const result = rewriteSources(sources, copies)
-  let changed = 0
-  for (const [index, { file, text }] of files.entries()) {
+  const changed = files.flatMap(({ file, text }, index) => {
     const next = result.sources[index]
-    if (next === undefined || next === text) continue
-    await writeFile(file, next)
-    changed += 1
+    return next === undefined || next === text ? [] : [{ file, next }]
+  })
+  // Written beside the originals first, so a full disk or locked file can't leave half a gallery
+  await Promise.all(changed.map(({ file, next }) => writeFile(`${file}.tmp`, next)))
+  await Promise.all(changed.map(({ file }) => rename(`${file}.tmp`, file)))
+
+  const list = [...downloaded.values()].map((entry) => ({ ...entry, url: `${address}${entry.file}` }))
+  await writeFile(statePath, `${JSON.stringify(list, null, 2)}\n`)
+  if (baseUrl) {
+    const published = list.map(({ file, source, alt }) => ({ file, source, ...(alt && { alt }) }))
+    await writeFile(path.join(folder, LIST_FILE), `${JSON.stringify(published, null, 2)}\n`)
   }
-  return [
-    `${unique.length - failures.length} photos in ${folder}, ${failures.length} failed${failures.length ? `:\n${failures.join('\n')}` : ''}`,
-    `${changed} files now use ${address}`,
-    ...(baseUrl
-      ? [`Upload the folder so its files load from ${address}, and allow that host in next.config if it lists image hosts.`]
-      : []),
-    ...(result.galleryNote ? [result.galleryNote] : []),
-  ].join('\n') + skippedNote
+
+  const notes = [
+    `${downloaded.size} photos in ${folder}, ${failures.length} failed${failures.length ? `:\n${failures.join('\n')}` : ''}`,
+    `${changed.length} files changed. Photos now load from ${address}`,
+  ]
+  if (baseUrl) {
+    notes.push('Upload the folder there, and allow that host in next.config if it lists image hosts.')
+  } else if (files.some(({ file, text }) => path.basename(file).startsWith('next.config') && text.includes('basePath'))) {
+    notes.push('This site can be built under a base path: check any plain <img> tags and CSS images there.')
+  }
+  if (result.galleryNote) notes.push(result.galleryNote)
+  return notes.join('\n') + skippedNote
 }
 
 const program = new Command()
