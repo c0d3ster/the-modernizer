@@ -13,6 +13,7 @@
     "score": "node --env-file-if-exists=.env --import tsx apps/discovery-cli/src/index.ts",
     "discover-candidates": "node --env-file-if-exists=.env --import tsx scripts/discover-candidates.ts",
     "push-run": "node --env-file-if-exists=.env --import tsx scripts/push-run.ts",
+    "push-images": "node --env-file-if-exists=.env --import tsx scripts/push-images.ts",
     "generate-compare": "bash scripts/compare-generators.sh"
   },
   "devDependencies": {
